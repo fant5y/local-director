@@ -22,8 +22,10 @@ The "Second pass" checkbox re-checks logic and Hindi. It is off by default becau
 ## Making a film
 1. **Story tab**: add a photo for every character and place. For a childhood photo use the same name and choose age
    "child". Write your story, choose the length, press the break-into-beats button.
+   ![Story tab](docs/Story-Building.webp)
 2. **Storyboard tab**: scenes are written a few at a time. Open a scene and **click the characters and places** that
    should be in it (they are pre-selected by name and age). Keeping 2-4 per scene works best; 9 pictures is the limit.
+   ![Storyboard tab](docs/storyboard.webp)
 3. Check the dialogue, tick **Approved** (or Approve all).
 4. Render **scenes 1 and 2 first** and watch them. Then **Render remaining** and **Join film**.
 
