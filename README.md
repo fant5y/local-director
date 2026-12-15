@@ -1,12 +1,34 @@
 # Local Director
 
-Your story -> beats -> Hindi dialogue -> MiniMax H3 clips in ComfyUI -> one finished film.
+Turn a story into a storyboard, stills and AI video clips with ComfyUI and a local LLM.
 
-## Update from your current version
-1. Close the app.
-2. Copy your old `local-director` folder somewhere safe (backup).
-3. Unzip the new files over the old folder. Keep your `data` folder - it holds your projects and settings.
-4. Double-click `start.bat`. The first start installs one or two small packages (needs internet).
+Your story -> beats -> dialogue -> stills -> MiniMax H3 clips in ComfyUI -> one finished film.
+
+![Storyboard tab](docs/storyboard.webp)
+
+## What it does
+- **Plans the film.** The writer reads your story and splits it into beats (scenes). In narrative mode it decides how many scenes the story needs; in timer mode you choose the length.
+- **Writes the dialogue** (Hindi by default, any language) and keeps each scene's speech to about 10 seconds, the most one video clip can carry. Longer exchanges are split into several scenes: the speaker, the reply, a cutaway.
+- **Keeps the cast consistent.** Add photos of your characters and places, at several ages if needed. Each scene picks the right ones. A group photo can stand in for several people at once, and a costume plan keeps every character's clothes the same until the story changes them.
+- **Makes the stills** with Qwen-Image 2.1, P-H3 or Ideogram. The writer writes each scene's image prompt in the format that model expects.
+- **Makes the video clips** with a MiniMax H3 workflow in ComfyUI, then joins them into one film.
+- **Plans the music.** The Music tab writes a score plan with ready-to-paste MiniMax Music prompts.
+- You can upload your own start image for any clip.
+
+Everything runs on your own PC. The writer can be Ollama (offline), Gemini, or any NVIDIA / OpenAI-compatible service.
+
+## What you need
+- A Windows PC with Python 3 installed (tick "Add Python to PATH" when you install it).
+- ComfyUI, running (default `http://127.0.0.1:8188`), with the workflows you want to use: a MiniMax H3 video workflow, and a Qwen, P-H3 or Ideogram image workflow for stills.
+- A writer: Ollama with a model, or an API key for Gemini or an NVIDIA / OpenAI-compatible service.
+
+## Quick start
+1. Click the green **Code** button, then **Download ZIP**, and extract it. (Or download the zip from **Releases**.)
+2. Double-click `start.bat`. The first start creates a Python environment and installs a few small packages (needs internet). Your browser opens `http://127.0.0.1:7860`.
+3. Open the **Setup** tab: choose a writer, press **Save**, then **Test writer**. Set the ComfyUI URL and upload your workflows.
+4. Follow "Making a film" below.
+
+The app keeps your projects, settings and API keys in a `data` folder next to it. Never share or upload that folder.
 
 ## Writer (Setup tab)
 | Writer | What you need | Notes |
@@ -34,50 +56,65 @@ pinned as its first frame, so render scenes in order. A change of age always sta
 Scenes with a child are kept age-appropriate and rendered without any LoRA. Body-shape LoRAs are never applied.
 
 ## ComfyUI
-- Default URL http://127.0.0.1:8188. Start ComfyUI before rendering.
-- Your pi-H3 workflow is built in. To use a changed one: Workflow -> Export (API), upload it in the MiniMax slot.
+- Default URL `http://127.0.0.1:8188`. Start ComfyUI before rendering.
+- A MiniMax H3 video workflow is included in `default_workflows/`. To use a changed one: Workflow -> Export (API), upload it in the MiniMax slot.
 - The app writes its own MiniMax prompt, so the workflow's prompt upsampler is skipped.
 - Setup lists the workflow's LoRAs. Untick any you don't want applied to every clip.
 
-## Limits
+## Features in detail
+
+### Choose the image model for the stills
+Setup -> "Image model for the stills": Qwen-Image 2.1, P-H3 image or Ideogram. Set it before writing the scripts; the writer then writes each scene's image prompt for that model. Prompts you already wrote still work with any model, and "Rewrite image prompts" redoes them for the model you picked.
+
+- **Qwen-Image 2.1:** each still (from scene 2) uses the previous scene's selected still as picture 1, then the selected people, then places if a slot is free. Map enough "Reference image" slots in Setup (3 for two people). Untick "Still follows the previous scene's still" when the place or time changes. "Qwen stills" makes the missing ones in order. "Redo stills from this scene onward" remakes the rest after you change one.
+- **P-H3 image:** upload your P-H3 API workflow in the "Image workflow (P-H3 image)" slot and check Picture 1 to 9. Prompts follow MiniMax's edit guide: one paragraph that defines `<Subject N>` / `<Picture N>`, states the target image and how each subject is preserved, then the scene. When a still follows the previous one, the previous still is Picture 1.
+- **Ideogram (JSON prompt):** the writer writes every scene's image prompt as an Ideogram 4.0 JSON object (high_level_description, style_description, compositional_deconstruction with background and elements). The app checks and tidies it before sending (key order, upper-case hex colours, bbox 0-1000 with Y first, no code fences, 9000-character cap) and puts it into the prompt box of your Ideogram workflow (Setup -> Image workflow (Ideogram)). Ideogram has no reference photos, so fill in each character's **Look** in the cast. Optional: layout boxes (bbox) and Ideogram width / height. Format source: https://docs.ideogram.ai/prompting/json-prompting
+
+### Your own start image
+"Upload my own start image" in a scene: your picture becomes the still and the clip opens on it.
+
+### Group photo reference
+Cast -> Type "Group photo (several people)", then list the people left to right: `Ishaan (man), Ria (woman), Kabir (man)`. A scene where all of them appear uses that one picture (stills and MiniMax video); scenes with only some of them use their separate photos.
+
+### Costume plan
+Story tab -> Costumes. The writer decides each character's outfits (A, B, C) once; every scene then names an outfit letter per person and the clothes are copied word for word from the list into the scene's Wardrobe, the still prompts (Qwen, P-H3) and the MiniMax video prompt. Edit the list or pick another outfit per scene in the scene drawer. For a film that is already planned: "Let the writer decide the costumes" / "Choose outfits for every scene", then "Rewrite image prompts".
+
+### Dialogue limit
+A video clip carries about 10 seconds of speech (roughly 20 words, 2 to 3 short sentences). The planner splits longer exchanges, and "Split long dialogue" does the same for a film you already planned.
+
+### Music tab
+"3 · Music" reads your scenes and writes a score plan: cues (scene ranges with times), a MiniMax Music style prompt and a structure (lyrics box, tags only) for each, plus level and fades. Edit any cue; there are copy buttons for each box.
+
+## Known limits
 - Voices can differ between clips (no voice reference is connected).
 - Faces and clothes can drift over long "continue" chains; use a new shot every few scenes.
+- Long films are planned in chunks, so planning takes several writer calls. A small Ollama context size can cut a plan short; raise "Context size" in Setup (for example 32768) for long stories.
+- Tested with stand-in services and the author's own ComfyUI workflows. Your workflows may need their fields mapped in Setup.
 
 ## If writing fails
 The red message says which service failed and why. The last raw reply is saved in `data/last_reply.txt`.
 - "rate limited / 429": the free limit is used up. Wait, or switch the Writer.
 - "model is thinking" for several minutes: use thinking level low (Gemini) or a smaller / non-thinking model.
 
-## Chained Qwen stills (v5)
-Each still (from scene 2) uses the previous scene's selected still as picture 1, then the selected people, then places if a slot is free.
-Map enough "Reference image" slots in Setup (3 for two people). Untick "Still follows the previous scene's still" when the place or time changes.
-"Qwen stills" makes the missing ones in order. "Redo stills from this scene onward" remakes the rest after you change one.
+## Updating
+1. Close the app.
+2. Copy your old `local-director` folder somewhere safe (backup).
+3. Unzip the new files over the old folder. Keep your `data` folder - it holds your projects and settings.
+4. Double-click `start.bat`.
 
-## v6: Qwen 2.1 or P-H3 for the stills
-- Setup -> "Image model for the stills": Qwen-Image 2.1 or P-H3 image. Upload your P-H3 API workflow in the "Image workflow (P-H3 image)" slot and check Picture 1 to 9.
-- The writer writes each scene's image prompt for the chosen model (set it before writing the scripts). Prompts already written work with either model.
-- P-H3 prompts follow MiniMax's edit guide: one paragraph that defines <Subject N> / <Picture N>, states the target image and how each subject is preserved, then the scene. When a still follows the previous one, the previous still is Picture 1.
-- "Upload my own start image" in a scene: your picture becomes the still and the clip opens on it.
-- Long films are planned in chunks.
+## Changelog
+- **v7e** Costume plan: locked outfits per character, copied into every prompt.
+- **v7d** Ideogram image model with JSON prompts.
+- **v7c** Group photo reference.
+- **v7b** Automatic splitting of speech longer than one clip, plus a "Split long dialogue" button.
+- **v7a** Narrative mode: the writer decides the number of scenes.
+- **v7** Music tab.
+- **v6** P-H3 image model beside Qwen; upload your own start image.
+- **v5** Chained Qwen stills; long films planned in chunks.
 
-## v7: Music tab
-"3 · Music" reads your scenes and writes a score plan: cues (scene ranges with times), a MiniMax Music style prompt and a structure (lyrics box, tags only) for each, plus level and fades. Edit any cue; copy buttons for each box.
+## Contributing and safety
+- Bug reports and ideas are welcome: open an Issue. Never post API keys, your `data` folder or private workflow files in an Issue.
+- Use photos of real people only with their permission.
 
-## v7c: Group photo reference
-Cast -> Type "Group photo (several people)", then list the people left to right: Ishaan (man), Ria (woman), Kabir (man). A scene where all of them appear uses that one picture (stills and MiniMax video); scenes with only some of them use their separate photos.
-
-## v7d: Ideogram image model
-Setup -> "Image model for the stills" -> Ideogram (JSON prompt). The writer then writes every scene's image prompt as an
-Ideogram 4.0 JSON object (high_level_description, style_description, compositional_deconstruction with background and
-elements). The app checks and tidies it before sending (key order, upper-case hex colours, bbox 0-1000 with Y first, no
-code fences, 9000-character cap) and puts it into the prompt box of your Ideogram workflow (Setup -> Image workflow
-(Ideogram)). Ideogram has no reference photos: fill each character's Look in the cast. Optional: layout boxes (bbox),
-Ideogram width / height. Use "Rewrite image prompts for Ideogram" on scripts written earlier.
-Format source: https://docs.ideogram.ai/prompting/json-prompting
-
-## v7e: Costume plan
-Story tab -> Costumes. The writer decides each character's outfits (A, B, C) once; every scene then names an outfit letter
-per person and the clothes are copied word for word from the list into the scene's Wardrobe, the still prompts (Qwen,
-P-H3) and the MiniMax video prompt. Edit the list or pick another outfit per scene in the scene drawer.
-For a film that is already planned: "Let the writer decide the costumes" / "Choose outfits for every scene", then
-"Rewrite image prompts".
+## License
+MIT. See [LICENSE](LICENSE). The software is provided "as is", without warranty of any kind.
