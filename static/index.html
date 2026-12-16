@@ -172,6 +172,11 @@ function render(){
 /* ---------- STORY ---------- */
 const costText=c=>Object.entries(c||{}).map(([n,o])=>n+'\n'+Object.entries(o).map(([k,v])=>k+': '+v).join('\n')).join('\n\n');
 const costumePlan=guard(async(redo)=>{if(redo&&!confirm('Replace the costume list with a new one from the story? Your edits to the list are lost.'))return;await api(`/api/projects/${P().id}/costume-plan`,'POST',{redo});pollJobs()});
+const setsText=o=>Object.entries(o||{}).map(([k,v])=>k+': '+v).join('\n');
+const stagingPlan=guard(async()=>{await api(`/api/projects/${P().id}/staging-plan`,'POST',{});pollJobs()});
+const ST_SIZES=['','establishing wide','wide','medium','medium close-up','close-up','over-the-shoulder','insert'],ST_ANGLES=['','eye level','low angle','high angle','overhead','dutch'];
+const ST_SIDES=['left','centre','right'],ST_DEPTHS=['foreground','midground','background'],ST_FACING=['left','right','camera','away'];
+const stOpts=(a,v)=>a.map(x=>`<option value="${x}" ${x===v?'selected':''}>${x||'(not set)'}</option>`).join('');
 function renderStory(){
   const p=P(),clip=p.clip_seconds,est=Math.round(p.duration_sec/clip);
   $('#main').innerHTML=`
@@ -194,12 +199,17 @@ function renderStory(){
     <textarea id="f_cost" style="min-height:130px" placeholder="Maya&#10;A: orange cotton kurta, beige salwar, loose braid&#10;B: white floral top, pink dupatta, jeans&#10;Raj&#10;A: grey crew-neck t-shirt, loose trousers">${esc(costText(p.costumes))}</textarea>
     <div class="hint">One name per block, then one line per outfit (A, B, C). The writer picks the outfit letter for each scene, and changes it only when the story gives a reason. Edit freely: scenes are updated when you click away.</div>
     <div class="actions"><button class="b s" onclick="costumePlan(false)">👗 ${Object.keys(p.costumes||{}).length?'Choose outfits for every scene':'Let the writer decide the costumes'}</button>${Object.keys(p.costumes||{}).length?'<button class="b s" onclick="costumePlan(true)">↻ New costume list from the story</button>':''}</div></div>
+  <div class="card"><h2>Sets and staging <small>the room never changes, people stay on their side of the frame, shots are varied</small></h2>
+    <textarea id="f_sets" style="min-height:110px" placeholder="living room: grey sofa against the left wall, window on the right, door at the back, low table in the middle">${esc(setsText(p.sets))}</textarea>
+    <div class="hint">One line per place: where the door, window and furniture are, seen from the main camera. The writer decides this once for each place and every scene copies it. Edit freely. Then each scene gets who stands where (left, centre, right), who faces which way, and a shot size and angle that vary, so the shots cut together.</div>
+    <div class="actions"><button class="b s" onclick="stagingPlan()">🎬 ${(p.beats||[]).some(b=>b.shot_size)?'Plan positions and shots again':'Plan positions and shots'}</button><span class="hint">Needs the storyboard first. Afterwards press “Rewrite image prompts”.</span></div></div>
   ${p.title?`<div class="card"><h2>${esc(p.title)} <small>story bible — edit anything, changes are saved</small></h2>
     <label>Logline</label><input id="b_log" value="${esc(p.logline)}">
     <label>Style bible (used in every video prompt)</label><textarea id="b_style">${esc(p.style_bible)}</textarea>
     <div class="actions"><button class="b p" onclick="S.tab='board';render()">Go to storyboard →</button></div></div>`:''}`;
   const save=guard(async()=>{S.project=await api('/api/projects/'+p.id,'PATCH',{name:$('#f_name').value,theme:$('#f_theme').value,duration_sec:+$('#f_dur').value,auto_length:$('#f_auto').checked,clip_seconds:+$('#f_clip').value,language:$('#f_lang').value,style_pref:$('#f_style').value,notes:$('#f_notes').value});loadProjects()});
   ['f_name','f_theme','f_lang','f_style','f_notes','f_clip','f_auto'].forEach(i=>$('#'+i).onchange=save);
+  $('#f_sets').onchange=guard(async()=>{S.project=await api(`/api/projects/${p.id}/sets`,'PUT',{text:$('#f_sets').value});toast2('Sets saved.')});
   $('#f_cost').onchange=guard(async()=>{S.project=await api(`/api/projects/${p.id}/costumes`,'PUT',{text:$('#f_cost').value});toast2('Costumes saved; scenes updated.')});
   const longNote=()=>{const n=Math.round(+$('#f_dur').value/+$('#f_clip').value);$('#longWarn').textContent=n>60?`${n} scenes in one go is a lot. The plan can get cut off. Raise “Context size” in Setup (32768 or more), or split the film into parts of 5-8 minutes.`:''};
   const applyMode=()=>{const on=$('#f_auto').checked;$('#timerLbl').style.display=on?'none':'';$('#narrLbl').style.display=on?'':'none';$('#f_dur').disabled=on;$('#f_dur').style.opacity=on?.35:1;
@@ -325,7 +335,8 @@ function drawFields(){
       <div><label>Location</label><input data-f="location" value="${esc(b.location)}"></div></div>
     <details><summary>Scene card</summary>${CARD.map(([k,l])=>`<label>${l}</label><input data-card="${k}" value="${esc(card[k])}">`).join('')}
       <div class="hint">After editing the card, press “Rewrite this scene”.</div></details>
-    <label>Shot</label><input data-f="shot" value="${esc(b.shot)}">
+    <label>Shot</label><div class="row"><div><label>Size</label><select data-f="shot_size">${stOpts(ST_SIZES,b.shot_size||'')}</select></div><div><label>Angle</label><select data-f="angle">${stOpts(ST_ANGLES,b.angle||'')}</select></div></div>
+    ${Object.keys(b.blocking||{}).length?`<label>Who is where (the same in every shot of the scene; a change carries on to the later shots)</label>${Object.entries(b.blocking).map(([n,x])=>`<div class="row" data-block="${esc(n)}"><div><label>${esc(n)}</label><select data-bk="side">${stOpts(ST_SIDES,x.side)}</select></div><div><label>Depth</label><select data-bk="depth">${stOpts(ST_DEPTHS,x.depth)}</select></div><div><label>Facing</label><select data-bk="facing">${stOpts(ST_FACING,x.facing)}</select></div><div><label>Pose</label><input data-bk="pose" value="${esc(x.pose||'')}"></div></div>`).join('')}`:''}
     <label>Action (English; use the cast names)</label><textarea data-f="action" style="min-height:110px">${esc(b.action)}</textarea>
     ${Object.keys(P().costumes||{}).length?`<label>Outfits in this scene</label><div class="row">${Object.entries(P().costumes).filter(([n])=>(b.characters||[]).some(c=>c.replace(/\(.*?\)/g,'').trim().toLowerCase()===n.toLowerCase())).map(([n,o])=>`<div><label>${esc(n)}</label><select data-outfit="${esc(n)}"><option value="">(none)</option>${Object.entries(o).map(([k,v])=>`<option value="${esc(k)}" title="${esc(v)}" ${((b.outfits||{})[n]===k)?'selected':''}>${esc(k)}: ${esc(v.slice(0,38))}</option>`).join('')}</select></div>`).join('')}</div>`:''}
     <label>Wardrobe</label><input data-f="wardrobe" value="${esc(b.wardrobe)}">
@@ -342,6 +353,10 @@ function drawFields(){
       <label class="check"><input type="checkbox" data-f="use_still" ${b.use_still?'checked':''}> For a new shot, open the MiniMax clip on the selected still</label>
       <div class="actions"><button class="b s" onclick="genImg(1)">Generate still</button><button class="b s" onclick="genImg(4)">×4 takes</button><button class="b s" onclick="$('#upImg').click()">⬆ Upload my own start image</button><input type="file" id="upImg" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="uploadImg(this)"><button class="b s" onclick="stillsFrom()">Redo stills from this scene onward</button><button class="b s" onclick="genVid('ltx')">LTX video from still</button></div>
 </details>`;
+  document.querySelectorAll('#drawer [data-block] [data-bk]').forEach(el=>el.onchange=guard(async()=>{
+    const bl=JSON.parse(JSON.stringify(curBeat().blocking||{}));
+    document.querySelectorAll('#drawer [data-block]').forEach(r=>{const n=r.dataset.block;bl[n]=bl[n]||{};r.querySelectorAll('[data-bk]').forEach(i=>bl[n][i.dataset.bk]=i.value)});
+    S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',{blocking:bl});drawFields();drawMedia();loadPrompt()}));
   document.querySelectorAll('#drawer [data-f]').forEach(el=>el.onchange=guard(async()=>{
     const value=el.type==='checkbox'?el.checked:el.value;
     S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',{[el.dataset.f]:value});
