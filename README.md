@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/5e143634-e434-4cce-a990-4cf5a9d44518
+
 # Local Director
 
 Turn a story into a storyboard, stills and AI video clips with ComfyUI and a local LLM.
