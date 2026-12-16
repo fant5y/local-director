@@ -3,6 +3,7 @@ Local Director - your story -> beats + Hindi dialogue -> MiniMax H3 clips in Com
 The app runs on your PC; the writer can be Gemini (cloud) or a local model.
 Start with start.bat (Windows) or `python app.py`.
 """
+import copy
 import io
 import json
 import math
@@ -27,6 +28,7 @@ import h3
 import ideogram
 import ph3img
 import writer
+import staging
 
 BASE = Path(__file__).parent.resolve()
 DATA = BASE / "data"
@@ -269,7 +271,7 @@ def new_project(name):
         "language": c["language"],
         "style_pref": "", "auto_length": True,
         "title": "", "logline": "", "style_bible": "",
-        "characters": [], "locations": [], "refs": [], "beats": [], "costumes": {}, "schema": 4,
+        "characters": [], "locations": [], "refs": [], "beats": [], "costumes": {}, "sets": {}, "schema": 4,
     }
     pdir(pid).mkdir(parents=True, exist_ok=True)
     save_project(proj)
@@ -289,7 +291,7 @@ def blank_beat(**kw):
          "refs": [], "images": [], "selected_image": None, "videos": [], "selected_video": None,
          "link": "new_shot", "wardrobe": "", "scene_card": {}, "action": "", "camera": "", "sound": "",
          "approved": False, "review_note": "", "prompt_override": "", "use_still": False, "ages": {}, "refs_manual": False, "legacy_prompt": "",
-         "still_follow": True, "outfits": {}}
+         "still_follow": True, "outfits": {}, "blocking": {}, "shot_size": "", "angle": ""}
     b.update(kw)
     return b
 
@@ -819,6 +821,7 @@ def enforce_speech(job, pid, only_ids=None):
                 nb = base if i == 0 else blank_beat(
                     characters=list(base.get("characters", [])), ages=dict(base.get("ages", {})),
                     location=base.get("location", ""), wardrobe=base.get("wardrobe", ""), outfits=dict(base.get("outfits") or {}),
+                    blocking=copy.deepcopy(base.get("blocking") or {}), shot_size=base.get("shot_size", ""), angle=base.get("angle", ""),
                     scene_card=dict(base.get("scene_card", {})), refs=list(base.get("refs", [])),
                     refs_manual=base.get("refs_manual", False), link="new_shot", summary=base.get("summary", ""),
                     title=f"{orig} ({i + 1}/{len(chunks)})")
@@ -882,11 +885,14 @@ def write_scripts(job, pid, indexes_by_id, enforce=True):
             for b in p["beats"]:
                 if b["id"] in ids_written:
                     b.update(ids_written[b["id"]])
+                    if b.get("shot_size") or b.get("blocking"):
+                        b["shot"] = staging.shot_text(b) or b.get("shot", "")
             assign_refs(p)
         update_project(pid, apply)
         done += len(batch)
     if enforce:
         enforce_speech(job, pid, set(indexes_by_id))
+        update_project(pid, lambda p: staging.fix_variety(p["beats"]))
 
 
 def job_score(pid):
@@ -917,6 +923,32 @@ def apply_costumes(p):
         text = writer.compose_wardrobe(p.get("costumes"), b["outfits"])
         if text:
             b["wardrobe"] = text
+
+
+def job_staging(pid):
+    """Decide each place's fixed layout, where everyone stands in each scene, and the shot size and angle of every beat."""
+    def run(job):
+        llm = cfg()["llm"]
+        proj = load_project(pid)
+        if not proj["beats"]:
+            raise RuntimeError("Plan the storyboard first. The staging is planned from the scenes.")
+        job["message"] = "Planning positions and shots..."
+        total = len(staging.scenes(proj["beats"]))
+        plan = {}
+        nums = list(range(1, total + 1))
+        for k in range(0, len(nums), 5):
+            if job["cancel"]:
+                raise Cancelled()
+            part = nums[k:k + 5]
+            job["progress"] = k / max(1, total)
+            job["message"] = f"Planning positions and shots for scenes {part[0]}-{part[-1]} of {total}"
+            proj = load_project(pid)
+            got = writer.staging_plan(llm, proj, part, _notify(job), lambda: job["cancel"])
+            plan.update(got)
+            update_project(pid, lambda p, got=got: staging.apply_plan(p, got))
+        update_project(pid, lambda p: staging.fix_variety(p["beats"]))
+        job["message"] = "Positions and shots set. Now press 'Rewrite image prompts' so the pictures use them."
+    return run
 
 
 def job_costumes(pid, redo):
@@ -1014,6 +1046,20 @@ def job_plan(pid):
             assign_refs(p)
 
         update_project(pid, apply_outline)
+        try:  # positions and shots are planned before the scripts so every script keeps to them
+            job["message"] = "Planning positions and shots..."
+            proj = load_project(pid)
+            total = len(staging.scenes(proj["beats"]))
+            for k in range(1, total + 1, 5):
+                if job["cancel"]:
+                    raise Cancelled()
+                got = writer.staging_plan(llm, load_project(pid), list(range(k, min(total, k + 4) + 1)), _notify(job), lambda: job["cancel"])
+                update_project(pid, lambda p, got=got: staging.apply_plan(p, got))
+            update_project(pid, lambda p: staging.fix_variety(p["beats"]))
+        except Cancelled:
+            raise
+        except Exception:  # noqa: the film can still be written without a staging plan
+            pass
         write_scripts(job, pid, [b["id"] for b in beats])
     return run
 
@@ -1215,6 +1261,9 @@ def still_plan(proj, beat):
         scene = ph3img.clean(beat["image_prompt"].strip())
         if beat.get("wardrobe", "").strip() and beat["wardrobe"].strip().lower() not in scene.lower():
             scene = f"{scene} Clothing, exactly: {beat['wardrobe'].strip().rstrip('.')}."
+        stage = staging.text(proj, beat)
+        if stage:
+            scene = f"{scene} {stage}"
         who = lambda c: h3._who(c)
         if files:
             w, h = int(film.get("ph3_width") or 0), int(film.get("ph3_height") or 0)
@@ -1231,6 +1280,9 @@ def still_plan(proj, beat):
     film = cfg()["film"]
     if beat.get("wardrobe", "").strip() and beat["wardrobe"].strip().lower() not in prompt.lower():
         prompt = f"{prompt} Clothing, exactly: {beat['wardrobe'].strip().rstrip('.')}."
+    stage = staging.text(proj, beat)
+    if stage and stage.lower() not in prompt.lower():
+        prompt = f"{prompt} {stage}"
     if film.get("append_style", False) and proj.get("style_bible", "").strip():
         prompt = f"{prompt} Overall look: {proj['style_bible'].strip()}"
     prompt = chain_prefix(proj, beat, rnames, follows, film, prompt)
@@ -1675,6 +1727,22 @@ def api_costume_plan(pid):
     return jsonify(job_public(submit("llm", "costumes", "Costume plan", job_costumes(pid, redo), pid)))
 
 
+@app.route("/api/projects/<pid>/staging-plan", methods=["POST"])
+def api_staging_plan(pid):
+    load_project(pid)
+    return jsonify(job_public(submit("llm", "staging", "Positions and shots", job_staging(pid), pid)))
+
+
+@app.route("/api/projects/<pid>/sets", methods=["PUT"])
+def api_sets(pid):
+    parsed = staging.parse_sets((request.get_json(force=True) or {}).get("text", ""))
+
+    def op(p):
+        p["sets"] = parsed
+    update_project(pid, op)
+    return jsonify(load_project(pid))
+
+
 @app.route("/api/projects/<pid>/costumes", methods=["PUT"])
 def api_costumes(pid):
     parsed = writer.parse_costumes((request.get_json(force=True) or {}).get("text", ""))
@@ -1695,7 +1763,8 @@ def api_plan(pid):
 
 BEAT_FIELDS = {"title", "summary", "characters", "location", "shot", "image_prompt", "video_prompt",
                "dialogue", "refs", "selected_image", "selected_video", "link", "wardrobe", "scene_card",
-               "action", "camera", "sound", "approved", "prompt_override", "use_still", "ages", "still_follow", "outfits"}
+               "action", "camera", "sound", "approved", "prompt_override", "use_still", "ages", "still_follow", "outfits",
+               "blocking", "shot_size", "angle"}
 
 
 @app.route("/api/projects/<pid>/beats", methods=["POST"])
@@ -1721,6 +1790,7 @@ def api_beat(pid, bid):
             return
         b = find_beat(p, bid)
         changed = False
+        old_block = copy.deepcopy(b.get("blocking") or {})
         for k, v in body.items():
             if k in BEAT_FIELDS:
                 if k in ("dialogue", "action", "camera", "sound", "link", "wardrobe", "prompt_override") \
@@ -1729,6 +1799,17 @@ def api_beat(pid, bid):
                 b[k] = v
                 if k == "refs":
                     b["refs_manual"] = True
+                if k == "blocking":
+                    b["blocking"] = {n: staging.clean_person(x) for n, x in (v or {}).items() if isinstance(x, dict)}
+                    for g in staging.scenes(p["beats"]):
+                        ids_ = [p["beats"][i] for i in g]
+                        if b in ids_:
+                            for later in ids_[ids_.index(b) + 1:]:
+                                for n, x in b["blocking"].items():
+                                    if n in (later.get("blocking") or {}) and later["blocking"][n] == old_block.get(n):
+                                        later["blocking"][n] = dict(x)
+                if k in ("blocking", "shot_size", "angle"):
+                    b["shot"] = staging.shot_text(b) or b.get("shot", "")
                 if k == "outfits":
                     b["outfits"] = writer.clean_outfits(p.get("costumes"), v)
                     text = writer.compose_wardrobe(p.get("costumes"), b["outfits"])

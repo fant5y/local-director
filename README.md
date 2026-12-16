@@ -1,7 +1,3 @@
-
-
-https://github.com/user-attachments/assets/5e143634-e434-4cce-a990-4cf5a9d44518
-
 # Local Director
 
 Turn a story into a storyboard, stills and AI video clips with ComfyUI and a local LLM.
@@ -83,6 +79,14 @@ Cast -> Type "Group photo (several people)", then list the people left to right:
 ### Costume plan
 Story tab -> Costumes. The writer decides each character's outfits (A, B, C) once; every scene then names an outfit letter per person and the clothes are copied word for word from the list into the scene's Wardrobe, the still prompts (Qwen, P-H3) and the MiniMax video prompt. Edit the list or pick another outfit per scene in the scene drawer. For a film that is already planned: "Let the writer decide the costumes" / "Choose outfits for every scene", then "Rewrite image prompts".
 
+### Sets and staging (v7f)
+Shots cut together only when the room and the people stay in the same place. On the Story tab, **Plan positions and shots** makes the writer decide, once:
+- **The set of each place:** where the door, window and furniture are. Every scene in that place copies the same sentence.
+- **Who stands where in each scene:** left, centre or right of the frame, near or far, facing which way. Two people who talk keep their sides in every shot, singles included (the 180-degree rule). Someone moves only when the story says so.
+- **Shot size and angle for every scene:** an establishing wide shot when the place changes, no three shots of the same size in a row, singles or over-the-shoulder for dialogue, a close-up for the emotional peak.
+
+You can edit the sets in the box and change size, angle, side, facing and pose in each scene. A change to a person's position carries on to the later shots of that scene. The sentences are copied word for word into the Qwen, P-H3 and Ideogram still prompts and the MiniMax video prompt. Press **Rewrite image prompts** after planning.
+
 ### Dialogue limit
 A video clip carries about 10 seconds of speech (roughly 20 words, 2 to 3 short sentences). The planner splits longer exchanges, and "Split long dialogue" does the same for a film you already planned.
 
@@ -90,6 +94,7 @@ A video clip carries about 10 seconds of speech (roughly 20 words, 2 to 3 short 
 "3 · Music" reads your scenes and writes a score plan: cues (scene ranges with times), a MiniMax Music style prompt and a structure (lyrics box, tags only) for each, plus level and fades. Edit any cue; there are copy buttons for each box.
 
 ## Known limits
+- Image models do not always obey positions. Staging makes the prompts consistent, but if a still flips the people, use a place photo for that location and remake that still.
 - Voices can differ between clips (no voice reference is connected).
 - Faces and clothes can drift over long "continue" chains; use a new shot every few scenes.
 - Long films are planned in chunks, so planning takes several writer calls. A small Ollama context size can cut a plan short; raise "Context size" in Setup (for example 32768) for long stories.
@@ -107,6 +112,7 @@ The red message says which service failed and why. The last raw reply is saved i
 4. Double-click `start.bat`.
 
 ## Changelog
+- **v7f** Sets and staging: a fixed layout per place, fixed positions per scene (180-degree rule), and varied shot sizes and angles.
 - **v7e** Costume plan: locked outfits per character, copied into every prompt.
 - **v7d** Ideogram image model with JSON prompts.
 - **v7c** Group photo reference.

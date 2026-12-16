@@ -1,4 +1,5 @@
 """MiniMax H3 reference-to-video: prompt building, workflow patching, last-frame grab and film joining."""
+import staging
 import json
 import random
 import re
@@ -218,7 +219,11 @@ def compose_prompt(proj, beat, members, continued, frame_picture):
     if not action:
         raise RuntimeError("This scene has no action description yet. Write the script first.")
     opening = f"The shot begins from <Picture {frame_picture}>. " if continued and frame_picture else ""
-    parts = [opening, f"{beat.get('shot', '').rstrip('.')}. " if beat.get("shot") else ""]
+    stage = staging.short_text(proj, beat) if (beat.get("blocking") or beat.get("shot_size")) else ""
+    if stage:
+        parts = [opening, tagged(stage).rstrip() + " "]
+    else:
+        parts = [opening, f"{beat.get('shot', '').rstrip('.')}. " if beat.get("shot") else ""]
     if beat.get("location"):
         parts.append(f"Setting: {beat['location'].rstrip('.')}. ")
     if beat.get("wardrobe"):

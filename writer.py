@@ -7,6 +7,7 @@ import time
 import requests
 
 import ideogram
+import staging
 
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 # scenes per writing call: bigger saves free-tier requests, smaller is safer for local models
@@ -375,6 +376,8 @@ DESCRIPTION RULES (English):
 - Each person is the age given in the beat's "ages"; looks, behaviour and speech must match that age. A beat with a
   child or teen stays strictly age-appropriate: no romantic, sexual or body-focused content.
 - For a "continue" beat, start from exactly where the previous beat ends: same positions, clothes and light.
+- When a beat has "staging", the action and the image prompt must keep every person on the side of the frame it states, facing
+  the way it states, in the stated shot size, and must not move the furniture of the set layout.
 @IMGRULES@
 
 Return JSON:
@@ -810,11 +813,92 @@ def split_long_speech(llm, d, notify=None, cancelled=None):
     return d
 
 
+STAGING = """You are the director and cinematographer of the film "@TITLE@". Plan the staging of the scenes below so that the shots cut
+together: the room stays the same and people stay on the same side of the frame.
+
+LOOK OF THE FILM: @STYLE@
+LEADS: @PEOPLE@
+
+For EACH scene give:
+1. "set": the fixed layout of the place in one sentence, from the camera's main viewpoint: which wall has the door, the window,
+   the main furniture, the big objects, and where they are (left, right, back, centre). Only things that never move. Skip this
+   (write "") for a place whose SET IS ALREADY DECIDED below.
+2. "blocking": where each person stands at the start of the scene: "side" (left | centre | right of the frame), "depth"
+   (foreground | midground | background), "facing" (left | right | camera | away) and "pose" (a few words: sitting on the sofa).
+3. For every beat: "shot_size" and "angle", and "changes" ONLY when the story makes someone move (then give that person's new
+   side, depth, facing and pose; it stays like that for the rest of the scene).
+
+RULES (the 180-degree rule):
+- Two people who talk face each other: one is on the left of the frame facing right, the other on the right facing left. They
+  keep those sides in EVERY shot of the scene, also in singles and close-ups. A single of the person on the left shows them on
+  the left of the frame looking right. Never flip them.
+- People move only when the story says so (someone stands up, walks to the door). Then use "changes".
+- Shot sizes (use exactly these words): establishing wide | wide | medium | medium close-up | close-up | over-the-shoulder | insert.
+  The first beat of a scene is an establishing wide or wide. Never three beats in a row with the same size. In a conversation
+  go wide or medium, then singles or over-the-shoulder for each speaker, and close-up on the emotional peak. Use an insert for
+  the key object. Do not use close-ups everywhere.
+- Angles: "eye level" unless a power shift or a feeling needs "low angle" or "high angle".
+
+SCENES (numbered; "beats" are the global beat numbers):
+@SCENES@
+
+Return JSON:
+{"scenes": [{"scene": 1, "set": "...", "blocking": {"Name": {"side": "left", "depth": "midground", "facing": "right", "pose": "..."}},
+  "beats": [{"n": 1, "shot_size": "wide", "angle": "eye level", "changes": {}}]}]}"""
+
+
+def staging_plan(llm, proj, scene_numbers, notify=None, cancelled=None):
+    """The writer plans sets, positions and shot sizes for the given scene numbers (1-based). Returns {scene_no: {...}}."""
+    beats = proj["beats"]
+    groups = staging.scenes(beats)
+    sets = proj.get("sets") or {}
+    blocks = []
+    for sn in scene_numbers:
+        g = groups[sn - 1]
+        key = staging.loc_key(beats[g[0]].get("location"))
+        lines = [f"Scene {sn}: {beats[g[0]].get('location', '')}; people: {', '.join(staging.people_of(beats, g)) or 'none'}"]
+        if key in sets:
+            lines.append(f"  SET IS ALREADY DECIDED: {sets[key]}")
+        for i in g:
+            lines.append(f"  beat {i + 1}: {beats[i].get('title', '')}: {beats[i].get('summary', '')[:220]}"
+                         f" (visible: {', '.join(map(staging.shown, beats[i].get('characters', []))) or 'nobody'})")
+        blocks.append("\n".join(lines))
+    people = "; ".join(f"{r['name']}" + (f" ({r['look']})" if r.get("look") else "")
+                       for r in proj["refs"] if r.get("kind") not in ("place", "group")) or "see the beats"
+    user = fill(STAGING, TITLE=proj.get("title") or proj["name"], STYLE=proj.get("style_bible") or proj.get("style_pref") or "natural",
+                PEOPLE=people, SCENES="\n\n".join(blocks))
+    d = chat_json(llm, SYSTEM, user, "scenes", notify, cancelled)
+    out = {}
+    for x in d["scenes"]:
+        try:
+            out[int(x.get("scene"))] = x
+        except (TypeError, ValueError, AttributeError):
+            pass
+    return {k: v for k, v in out.items() if k in scene_numbers}
+
+
+def staging_all(llm, proj, notify=None, cancelled=None, per_call=5):
+    """Plan every scene in chunks and return the combined plan. Sets decided in earlier chunks are reused in later ones."""
+    groups = staging.scenes(proj["beats"])
+    plan, nums = {}, list(range(1, len(groups) + 1))
+    for k in range(0, len(nums), per_call):
+        if cancelled and cancelled():
+            raise RuntimeError("Cancelled")
+        part = nums[k:k + per_call]
+        if notify:
+            notify(f"Planning positions and shots for scenes {part[0]}-{part[-1]} of {len(nums)}")
+        got = staging_plan(llm, proj, part, notify, cancelled)
+        plan.update(got)
+        staging.apply_plan(proj, got)  # fills proj["sets"] so the next chunk sees them
+    return plan
+
+
 def _beat_brief(proj, i):
     b = proj["beats"][i]
     return {"n": i + 1, "title": b["title"], "summary": b["summary"], "link": b.get("link", "new_shot"),
             "characters": b.get("characters", []), "ages": b.get("ages", {}), "location": b.get("location", ""),
-            "wardrobe": b.get("wardrobe", ""), "scene_card": b.get("scene_card", {})}
+            "wardrobe": b.get("wardrobe", ""), "scene_card": b.get("scene_card", {}),
+            **({"staging": staging.text(proj, b)} if b.get("blocking") or b.get("shot_size") else {})}
 
 
 def write_batch(llm, proj, indexes, notify=None, cancelled=None):
