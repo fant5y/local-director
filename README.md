@@ -24,7 +24,7 @@ Everything runs on your own PC. The writer can be Ollama (offline), Gemini, or a
 
 ## Quick start
 1. Click the green **Code** button, then **Download ZIP**, and extract it. (Or download the zip from **Releases**.)
-2. Double-click `start.bat`. The first start creates a Python environment and installs a few small packages (needs internet). Your browser opens `http://127.0.0.1:7860`.
+2. Double-click `start.bat`. The first start creates a Python environment and installs a few small packages (needs internet). Your browser opens `http://127.0.0.1:7890`.
 3. Open the **Setup** tab: choose a writer, press **Save**, then **Test writer**. Set the ComfyUI URL and upload your workflows.
 4. Follow "Making a film" below.
 

@@ -6,6 +6,6 @@ if not exist .venv (
 )
 call .venv\Scripts\activate
 pip install -q -r requirements.txt
-start "" /b cmd /c "timeout /t 3 >nul & start http://127.0.0.1:7860"
+start "" /b cmd /c "timeout /t 3 >nul & start http://127.0.0.1:7890"
 python app.py
 pause

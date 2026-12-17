@@ -269,7 +269,7 @@ SYSTEM = ("You are a film director and a Hindi-cinema screenwriter preparing a s
           "they wrote. Do not invent new plot turns. Reply with ONE valid JSON object and nothing else.")
 
 
-TIMER_RUNTIME = ("RUNTIME: about @MIN@ minutes. Each beat becomes ONE video clip of @CLIP@ seconds. "
+TIMER_RUNTIME = ("RUNTIME: about @SECONDS@ seconds. Each beat becomes ONE video clip of @CLIP@ seconds. "
                  "Plan about @N@ beats (between @LO@ and @HI@).")
 TIMER_FIT = "Each beat is one moment that really fits in @CLIP@ seconds. Cover the whole story from start to ending."
 NARRATIVE_RUNTIME = ("NARRATIVE MODE: Analyze the provided script and extract the natural narrative beats. Do not force a "
@@ -726,8 +726,23 @@ def outline(llm, proj, notify=None, cancelled=None):
                 break
         head["beats"] = beats
         return split_long_speech(llm, head, notify, cancelled)
+    if proj["duration_sec"] <= clip:
+        runtime = f"RUNTIME: exactly one {clip}-second clip. Return exactly one beat."
+        fit = "Show one complete moment. Keep dialogue brief enough to fit or use silence."
+        base["BEATRULES"] = (
+            f"Use one continuous scene lasting {clip} seconds. Never split the scene. "
+            "Estimate speech_seconds and shorten dialogue to fit the available time."
+        )
+        prompt = fill(OUTLINE, RUNTIME=runtime, FIT=fit, PART="", **base)
+        result = chat_json(llm, SYSTEM, prompt, "beats", notify, cancelled)
+        beats = _beat_list(result.get("beats", []))
+        if len(beats) != 1:
+            raise RuntimeError("The writer did not return exactly one scene. Try planning again.")
+        result["beats"] = beats
+        return result
+
     total = max(2, round(proj["duration_sec"] / clip))
-    vals = dict(MIN=round(proj["duration_sec"] / 60, 1), CLIP=clip)
+    vals = dict(SECONDS=proj["duration_sec"], CLIP=clip)
     if total <= size + 3:
         runtime, fit = _runtime(False, N=total, LO=max(2, round(total * 0.8)), HI=max(3, round(total * 1.2)), **vals)
         d = chat_json(llm, SYSTEM, fill(OUTLINE, RUNTIME=runtime, FIT=fit, PART="", **base), "beats", notify, cancelled)

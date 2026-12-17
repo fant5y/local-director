@@ -2443,5 +2443,5 @@ for _lane in LANES:
     threading.Thread(target=worker, args=(_lane,), daemon=True).start()
 
 if __name__ == "__main__":
-    print("\n  Local Director running at http://127.0.0.1:7860\n")
-    app.run(host="127.0.0.1", port=7860, threaded=True, debug=False)
+    print("\n  Local Director running at http://127.0.0.1:7890\n")
+    app.run(host="127.0.0.1", port=7890, threaded=True, debug=False)

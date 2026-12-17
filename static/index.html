@@ -301,15 +301,15 @@ const ST_SIZES=['','establishing wide','wide','medium','medium close-up','close-
 const ST_SIDES=['left','centre','right'],ST_DEPTHS=['foreground','midground','background'],ST_FACING=['left','right','camera','away'];
 const stOpts=(a,v)=>a.map(x=>`<option value="${x}" ${x===v?'selected':''}>${x||'(not set)'}</option>`).join('');
 function renderStory(){
-  const p=P(),clip=p.clip_seconds,est=Math.round(p.duration_sec/clip);
+  const p=P(),clip=p.clip_seconds;
   $('#main').innerHTML=`
   <div class="cols"><div class="col">
   <div class="card" data-acc="story"><h2>Your story <small>the writer follows it, splits it into beats and writes the dialogue</small></h2>
     <label>Film name</label><input id="f_name" value="${esc(p.name)}">
     <label>Story (as short or detailed as you like; any dialogue you write is kept)</label><textarea id="f_theme" style="min-height:150px" placeholder="e.g. A US-born daughter returns to her grandmother's village in Mithila and finds the old letters her mother never opened…">${esc(p.theme)}</textarea>
     <div class="row">
-      <div><label class="check" style="margin-bottom:6px"><input id="f_auto" type="checkbox" ${p.auto_length?'checked':''}> Let the writer decide the length (best for the story)</label><label id="lenLbl"><span id="timerLbl">Length: <b id="durLbl">${(p.duration_sec/60).toFixed(1)}</b> min → about <b id="estLbl">${est}</b> scenes</span><span id="narrLbl" style="display:none"><b>Narrative mode:</b> the writer decides how many scenes the story needs</span></label>
-        <input id="f_dur" type="range" min="60" max="1200" step="30" value="${p.duration_sec}"><div class="hint" id="longWarn"></div></div>
+      <div><label class="check" style="margin-bottom:6px"><input id="f_auto" type="checkbox" ${p.auto_length?'checked':''}> Let the writer decide the length (best for the story)</label><label id="lenLbl"><span id="timerLbl">Length: <b id="durLbl"></b> → <b id="estLbl"></b></span><span id="narrLbl" style="display:none"><b>Narrative mode:</b> the writer decides how many scenes the story needs</span></label>
+        <input id="f_dur" type="range" min="${clip}" max="1200" step="${clip}" value="${p.duration_sec}"><div class="hint" id="longWarn"></div></div>
       <div><label>Seconds per video clip</label><select id="f_clip">${[5,6,8,10,12,15].map(v=>`<option ${v==clip?'selected':''}>${v}</option>`).join('')}</select></div>
       <div><label>Dialogue language</label><input id="f_lang" value="${esc(p.language)}"></div>
     </div>
@@ -335,7 +335,7 @@ function renderStory(){
     <div class="actions"><button class="b p" onclick="S.tab='board';render()">Go to storyboard →</button></div></div>`:''}
   </div></div>`;
   const save=guard(async()=>{S.project=await api('/api/projects/'+p.id,'PATCH',{name:$('#f_name').value,theme:$('#f_theme').value,duration_sec:+$('#f_dur').value,auto_length:$('#f_auto').checked,clip_seconds:+$('#f_clip').value,language:$('#f_lang').value,style_pref:$('#f_style').value,notes:$('#f_notes').value});loadProjects()});
-  ['f_name','f_theme','f_lang','f_style','f_notes','f_clip','f_auto'].forEach(i=>$('#'+i).onchange=save);
+  ['f_name','f_theme','f_lang','f_style','f_notes','f_auto'].forEach(i=>$('#'+i).onchange=save);
   $('#f_sets').onchange=guard(async()=>{S.project=await api(`/api/projects/${p.id}/sets`,'PUT',{text:$('#f_sets').value});toast2('Sets saved.')});
   $('#f_usecost').onchange=guard(async()=>{S.project=await api(`/api/projects/${p.id}`,'PATCH',{use_costumes:$('#f_usecost').checked});toast2($('#f_usecost').checked?'The writer will plan costumes with the film.':'No costumes will be invented. Clothes come from your photos.')});
   $('#f_cost').onchange=guard(async()=>{S.project=await api(`/api/projects/${p.id}/costumes`,'PUT',{text:$('#f_cost').value});toast2('Costumes saved; scenes updated.')});
@@ -343,8 +343,25 @@ function renderStory(){
   const applyMode=()=>{const on=$('#f_auto').checked;$('#timerLbl').style.display=on?'none':'';$('#narrLbl').style.display=on?'':'none';$('#f_dur').disabled=on;$('#f_dur').style.opacity=on?.35:1;
     if(on)$('#longWarn').textContent='No scene quota. The writer adds a scene only when the story shifts (a feeling, a change of power or a reveal) and splits any speech longer than about 10 seconds into more scenes. “Seconds per video clip” is only how long each clip renders.';else longNote()};
   $('#f_auto').addEventListener('change',applyMode);
-  $('#f_dur').oninput=e=>{const d=+e.target.value;$('#durLbl').textContent=(d/60).toFixed(1);$('#estLbl').textContent=Math.round(d/+$('#f_clip').value);longNote()};
-  $('#f_clip').addEventListener('change',()=>{$('#estLbl').textContent=Math.round(+$('#f_dur').value/+$('#f_clip').value);if(!$('#f_auto').checked)longNote()});applyMode();
+  const duration=$('#f_dur'), clipSelect=$('#f_clip');
+  function showDuration(){
+    const seconds=Number(duration.value);
+    const count=Math.round(seconds/Number(clipSelect.value));
+    $('#durLbl').textContent=seconds<60 ? seconds+'s' : Math.floor(seconds/60)+'m '+seconds%60+'s';
+    $('#estLbl').textContent=count===1 ? '1 scene' : 'about '+count+' scenes';
+    if(!$('#f_auto').checked) longNote();
+  }
+  duration.oninput=showDuration;
+  clipSelect.onchange=()=>{
+    const seconds=Number(duration.value);
+    const single=seconds===Number(duration.min);
+    duration.min=duration.step=clipSelect.value;
+    duration.value=single ? clipSelect.value : seconds;
+    showDuration();
+    save();
+  };
+  showDuration();
+  applyMode();
   $('#f_dur').onchange=save;
   wireRefs();
   $('#planBtn').onclick=guard(async()=>{
