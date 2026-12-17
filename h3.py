@@ -93,11 +93,49 @@ def expand_ref(r):
     return out
 
 
+def pick_body(proj, beat, r):
+    """File name of the full-length (outfit) photo of this person that matches the outfit chosen for the scene, or ''."""
+    bodies = r.get("bodies") or []
+    if not bodies:
+        return ""
+    outs = beat.get("outfits") or {}
+    letter = next((str(v).upper() for k, v in outs.items() if same_person(k, r["name"])), "")
+    if letter:
+        for b in bodies:
+            if str(b.get("outfit", "")).upper() == letter:
+                return b["file"]
+        for b in bodies:
+            if not b.get("outfit"):
+                return b["file"]
+        return ""  # the scene wears an outfit that has no photo: the written costume is used
+    return bodies[0]["file"]
+
+
 def selected_refs(proj, beat):
-    """The pictures ticked for this scene: people first, then places. A group photo gives one person per member."""
+    """The pictures ticked for this scene: people first, then places. A group photo gives one person per member.
+    A person who has a full-length photo for the scene's outfit carries it as body_file."""
     by_id = {r["id"]: r for r in proj.get("refs", [])}
-    chosen = [x for i in beat.get("refs", []) if i in by_id for x in expand_ref(by_id[i])]
+    chosen = []
+    for i in beat.get("refs", []):
+        if i not in by_id:
+            continue
+        for x in expand_ref(by_id[i]):
+            if by_id[i].get("kind") == "person":
+                body = pick_body(proj, beat, by_id[i])
+                if body:
+                    x = {**x, "body_file": body}
+            chosen.append(x)
     return sorted(chosen, key=lambda r: r.get("kind") == "place")
+
+
+def member_files(members):
+    """Picture files in connection order: each person's face photo, then their full-length outfit photo."""
+    files = []
+    for c in members:
+        for f in (c["file"], c.get("body_file")):
+            if f and f not in files:
+                files.append(f)
+    return files
 
 
 def scene_ages(proj, beat):
@@ -142,10 +180,7 @@ def compose_prompt(proj, beat, members, continued, frame_picture):
 
     members: the ticked references in the order their pictures are connected (<Picture 1>, <Picture 2>...).
     """
-    files = []
-    for c in members:
-        if c["file"] not in files:
-            files.append(c["file"])
+    files = member_files(members)
     people = [c for c in members if c.get("kind") != "place"]
     firsts = [c["name"].split()[0].lower() for c in people if c["name"].split()]
     tags = {}
@@ -172,9 +207,13 @@ def compose_prompt(proj, beat, members, continued, frame_picture):
             keep.append(f"<Subject {i + 1}> (appears in [Shot 1]): partially_preserved - the architecture, furnishings, "
                         f"materials and colours from <Picture {pic}> are retained; the camera angle may differ.")
         else:
-            defs.append(f"<Subject {i + 1}> is {c['name']}, the {_who(c)} in <Picture {pic}>{look}.")
+            body = files.index(c["body_file"]) + 1 if c.get("body_file") else 0
+            defs.append(f"<Subject {i + 1}> is {c['name']}, the {_who(c)} in <Picture {pic}>{look}."
+                        + (f" The full outfit of <Subject {i + 1}> is shown in <Picture {body}>." if body else ""))
             keep.append(f"<Subject {i + 1}> (appears in [Shot 1]): fully_preserved - the face, facial structure, "
-                        f"skin tone and hair from <Picture {pic}> are retained exactly.")
+                        f"skin tone and hair from <Picture {pic}> are retained exactly"
+                        + (f", and the complete outfit from <Picture {body}> (every garment, accessory, colour and shade, "
+                           f"including any dupatta, scarf or jacket) is worn exactly as shown." if body else "."))
     if continued and frame_picture:
         defs.append(f"<Picture {frame_picture}> is the first frame of [Shot 1], the final frame of the previous clip.")
         keep.append(f"<Picture {frame_picture}> ([Shot 1] first frame): fully_preserved - composition, positions, "
@@ -219,7 +258,7 @@ def compose_prompt(proj, beat, members, continued, frame_picture):
     if not action:
         raise RuntimeError("This scene has no action description yet. Write the script first.")
     opening = f"The shot begins from <Picture {frame_picture}>. " if continued and frame_picture else ""
-    stage = staging.short_text(proj, beat) if (beat.get("blocking") or beat.get("shot_size")) else ""
+    stage = staging.short_text(proj, beat) if (beat.get("blocking") or beat.get("shot_size") or beat.get("move")) else ""
     if stage:
         parts = [opening, tagged(stage).rstrip() + " "]
     else:

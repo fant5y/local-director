@@ -495,8 +495,11 @@ def cast_text(proj):
         if r.get("kind") == "place":
             places.append(r["name"])
         else:
+            outs = sorted({str(b.get("outfit") or "any") for b in r.get("bodies") or []})
             people.append(f"- {r['name']} ({r.get('who') or 'character'}), photo as {r.get('age') or 'adult'}"
-                          + (f": {r['look']}" if r.get("look") else ""))
+                          + (f": {r['look']}" if r.get("look") else "")
+                          + (f". Has full-length photos for outfit {', '.join(outs)}: the picture models copy the clothes "
+                             f"from them, so never invent different clothes or leave out a garment" if outs else ""))
     out = "\n".join(people) or "(no photos given - take the names from the story)"
     if places:
         out += "\nPLACES with a reference photo (use these exact names as the location when it fits): " + ", ".join(places)
@@ -825,7 +828,7 @@ For EACH scene give:
    (write "") for a place whose SET IS ALREADY DECIDED below.
 2. "blocking": where each person stands at the start of the scene: "side" (left | centre | right of the frame), "depth"
    (foreground | midground | background), "facing" (left | right | camera | away) and "pose" (a few words: sitting on the sofa).
-3. For every beat: "shot_size" and "angle", and "changes" ONLY when the story makes someone move (then give that person's new
+3. For every beat: "shot_size", "angle", "move" (camera movement) and "shot_type", and "changes" ONLY when the story makes someone move (then give that person's new
    side, depth, facing and pose; it stays like that for the rest of the scene).
 
 RULES (the 180-degree rule):
@@ -838,13 +841,18 @@ RULES (the 180-degree rule):
   go wide or medium, then singles or over-the-shoulder for each speaker, and close-up on the emotional peak. Use an insert for
   the key object. Do not use close-ups everywhere.
 - Angles: "eye level" unless a power shift or a feeling needs "low angle" or "high angle".
+- Camera movement ("move", exactly one of: static | push in | pull out | pan left | pan right | tilt up | tilt down | tracking |
+  handheld | crane up | orbit): "static" for most dialogue, a slow "push in" toward an emotional moment, "tracking" when a person
+  walks, "handheld" for panic. Do not move the camera in every shot.
+- Shot type ("shot_type", exactly one of: single | two-shot | group | over-the-shoulder | point of view | insert): how many
+  people are in the frame and how it is framed.
 
 SCENES (numbered; "beats" are the global beat numbers):
 @SCENES@
 
 Return JSON:
 {"scenes": [{"scene": 1, "set": "...", "blocking": {"Name": {"side": "left", "depth": "midground", "facing": "right", "pose": "..."}},
-  "beats": [{"n": 1, "shot_size": "wide", "angle": "eye level", "changes": {}}]}]}"""
+  "beats": [{"n": 1, "shot_size": "wide", "angle": "eye level", "move": "static", "shot_type": "two-shot", "changes": {}}]}]}"""
 
 
 def staging_plan(llm, proj, scene_numbers, notify=None, cancelled=None):
@@ -891,6 +899,17 @@ def staging_all(llm, proj, notify=None, cancelled=None, per_call=5):
         plan.update(got)
         staging.apply_plan(proj, got)  # fills proj["sets"] so the next chunk sees them
     return plan
+
+
+def beat_seconds(proj, b):
+    """Length of this scene's clip: the scene's own setting, otherwise the film's default."""
+    try:
+        v = int(float(b.get("seconds")))
+        if 2 <= v <= 30:
+            return v
+    except (TypeError, ValueError):
+        pass
+    return int(proj["clip_seconds"])
 
 
 def _beat_brief(proj, i):
@@ -1081,7 +1100,7 @@ def score_plan(llm, proj, notify=None, cancelled=None):
                      f"{b.get('summary') or (b.get('action') or '')[:200]}"
                      + (f" | emotion: {card.get('emotion')}" if card.get("emotion") else "")
                      + (f" | people speak: {talk[:140]}" if talk.strip() else " | no speech"))
-        t += clip
+        t += beat_seconds(proj, b)
     user = fill(SCORE, TITLE=proj.get("title") or proj["name"], LOGLINE=proj.get("logline") or proj["theme"][:600],
                 STYLE=proj.get("style_bible") or "none", NOTES=proj.get("notes") or "none", CLIP=clip,
                 SCENES="\n".join(lines), LAST=len(beats))
@@ -1111,6 +1130,11 @@ def score_plan(llm, proj, notify=None, cancelled=None):
 # ---- keeping speech inside one clip -------------------------------------------------------------
 SPEECH_WORDS = 22   # about 8-10 seconds of natural speech
 SPEECH_LINES = 3
+
+
+def speech_limits(seconds):
+    """(words, lines) that fit a clip of this many seconds. The default 10 s clip keeps the usual 22 words, 3 lines."""
+    return max(8, round(2.2 * seconds)), max(2, round(seconds / 3.3))
 
 
 def split_speech(text, cap=SPEECH_WORDS, max_lines=SPEECH_LINES):

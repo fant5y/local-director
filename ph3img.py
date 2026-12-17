@@ -77,9 +77,16 @@ def brief(proj, beat, names, follows, scene_text, style, who, canvas=""):
                        f"<Picture {p}> remain, while the viewpoint and framing change.")
             continue
         src = f"<Picture {p}>" if p else "<Picture 1>"
-        defs.append(f"{t} is {c['name']}, the {who(c)} in {src}{look}.")
-        rel.append(f"{t} is partially preserved: the face, facial structure, skin tone and hair from {src} remain, "
-                   f"while pose, expression and clothing change as described below.")
+        bp = pic.get(c["name"].lower() + " (outfit)")
+        defs.append(f"{t} is {c['name']}, the {who(c)} in {src}{look}."
+                    + (f" The full outfit of {t} is shown in <Picture {bp}>." if bp else ""))
+        if bp:
+            rel.append(f"{t} is partially preserved: the face, facial structure, skin tone and hair from {src} remain, "
+                       f"and the complete outfit from <Picture {bp}> (every garment, accessory, colour and shade, including "
+                       f"any dupatta, scarf or jacket) is worn exactly as shown, while pose and expression change as described below.")
+        else:
+            rel.append(f"{t} is partially preserved: the face, facial structure, skin tone and hair from {src} remain, "
+                       f"while pose, expression and clothing change as described below.")
     summary = tagged((beat.get("action") or beat.get("summary") or beat.get("title") or "a single moment").strip()).rstrip(".")
     if follows:
         frame = f", keeping the canvas of <Picture 1>" if not canvas else f", on a {canvas} canvas"

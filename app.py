@@ -291,7 +291,7 @@ def blank_beat(**kw):
          "refs": [], "images": [], "selected_image": None, "videos": [], "selected_video": None,
          "link": "new_shot", "wardrobe": "", "scene_card": {}, "action": "", "camera": "", "sound": "",
          "approved": False, "review_note": "", "prompt_override": "", "use_still": False, "ages": {}, "refs_manual": False, "legacy_prompt": "",
-         "still_follow": True, "outfits": {}, "blocking": {}, "shot_size": "", "angle": ""}
+         "still_follow": True, "outfits": {}, "blocking": {}, "shot_size": "", "angle": "", "move": "", "shot_type": "", "seconds": ""}
     b.update(kw)
     return b
 
@@ -343,7 +343,7 @@ def assign_refs(proj):
 # --------------------------------------------------------------------------- jobs
 JOBS = {}
 JOB_ORDER = []
-LANES = {"llm": queue.Queue(), "comfy": queue.Queue()}
+LANES = {"llm": queue.Queue(), "comfy": queue.Queue(), "tools": queue.Queue()}
 
 
 def submit(lane, kind, label, fn, pid=None, bid=None):
@@ -801,7 +801,11 @@ def enforce_speech(job, pid, only_ids=None):
     for b in proj["beats"]:
         if only_ids is not None and b["id"] not in only_ids:
             continue
-        chunks = writer.split_speech(b.get("dialogue", ""))
+        if str(b.get("seconds") or "").strip():
+            cap, lines = writer.speech_limits(writer.beat_seconds(proj, b))
+            chunks = writer.split_speech(b.get("dialogue", ""), cap, lines)
+        else:
+            chunks = writer.split_speech(b.get("dialogue", ""))
         if len(chunks) > 1:
             todo.append((b["id"], chunks))
     for n, (bid, chunks) in enumerate(todo):
@@ -822,6 +826,7 @@ def enforce_speech(job, pid, only_ids=None):
                     characters=list(base.get("characters", [])), ages=dict(base.get("ages", {})),
                     location=base.get("location", ""), wardrobe=base.get("wardrobe", ""), outfits=dict(base.get("outfits") or {}),
                     blocking=copy.deepcopy(base.get("blocking") or {}), shot_size=base.get("shot_size", ""), angle=base.get("angle", ""),
+                    move=base.get("move", ""), shot_type=base.get("shot_type", ""), seconds=base.get("seconds", ""),
                     scene_card=dict(base.get("scene_card", {})), refs=list(base.get("refs", [])),
                     refs_manual=base.get("refs_manual", False), link="new_shot", summary=base.get("summary", ""),
                     title=f"{orig} ({i + 1}/{len(chunks)})")
@@ -885,7 +890,7 @@ def write_scripts(job, pid, indexes_by_id, enforce=True):
             for b in p["beats"]:
                 if b["id"] in ids_written:
                     b.update(ids_written[b["id"]])
-                    if b.get("shot_size") or b.get("blocking"):
+                    if b.get("shot_size") or b.get("blocking") or b.get("move"):
                         b["shot"] = staging.shot_text(b) or b.get("shot", "")
             assign_refs(p)
         update_project(pid, apply)
@@ -1110,6 +1115,8 @@ def job_beat_prompts(pid, bid):
 
 
 def ref_files_for(proj, beat):
+    """Picture files and labels for the ticked references. A person who has a full-length photo for the scene's outfit
+    gets it right after the face photo, labelled 'Name (outfit)'."""
     files, names = [], []
     for rid in beat.get("refs", []):
         r = next((x for x in proj["refs"] if x["id"] == rid), None)
@@ -1118,12 +1125,45 @@ def ref_files_for(proj, beat):
             if path.exists():
                 files.append(path)
                 names.append(h3.group_label(r) if r.get("kind") == "group" else r["name"])
+                if r.get("kind") == "person":
+                    body = h3.pick_body(proj, beat, r)
+                    bpath = media_dir(proj["id"], "refs") / body if body else None
+                    if bpath and bpath.exists():
+                        files.append(bpath)
+                        names.append(f"{r['name']} (outfit)")
     return files, names
+
+
+def fit_slots(files, names, slots):
+    """Too many pictures for the workflow: drop the full-length outfit photos first (last one first), then cut the rest."""
+    files, names = list(files), list(names)
+    while len(files) > slots:
+        k = next((j for j in range(len(names) - 1, -1, -1) if str(names[j] or "").endswith(" (outfit)")), None)
+        if k is None:
+            break
+        del files[k], names[k]
+    return files[:slots], names[:slots]
+
+
+def outfit_note(names):
+    """One sentence telling an image model which picture is the face and which shows the clothes. names: label per picture."""
+    out = []
+    for k, n in enumerate(names):
+        if n and str(n).endswith(" (outfit)"):
+            who = n[:-9]
+            face = next((j for j, x in enumerate(names) if x == who), None)
+            out.append((f"picture {face + 1} is {who}'s face and hair (keep them exactly) and " if face is not None else "")
+                       + f"picture {k + 1} shows {who}'s complete outfit")
+    if not out:
+        return ""
+    return ("Reference pictures: " + "; ".join(out) + ". Copy the clothes exactly from the outfit picture: every garment and "
+            "layer (a dupatta, scarf or jacket stays on if it is shown), the same colours and shades, and every accessory. "
+            "If the written clothing and the outfit picture differ, the picture wins.")
 
 
 def _known(name, already):
     """True when everyone in this picture's label (one person or a group) is in the set `already`."""
-    parts = [x.strip().lower() for x in re.split(r",|\band\b", name) if x.strip()]
+    parts = [x.strip().lower() for x in re.split(r",|\band\b", re.sub(r" \(outfit\)$", "", str(name))) if x.strip()]
     return bool(parts) and all(x in already for x in parts)
 
 
@@ -1171,7 +1211,8 @@ def still_inputs(proj, beat):
     i = next(k for k, b in enumerate(proj["beats"]) if b["id"] == beat["id"])
     prev = proj["beats"][i - 1] if i else None
     if not prev or not beat.get("still_follow", True) or h3.age_changed(proj, prev, beat):
-        return rfiles[:4], rnames[:4], False
+        f4, n4 = fit_slots(rfiles, rnames, 4)
+        return f4, n4, False
     name = prev.get("selected_image")
     path = media_dir(proj["id"], "images") / name if name else None
     if not path or not path.exists():
@@ -1184,6 +1225,9 @@ def still_inputs(proj, beat):
     already = {n.lower() for n in scene_people(proj, prev)}
     # people already visible in the previous still do not get a headshot again, or the model draws them twice
     people = everyone if cfg()["film"].get("chain_headshots") else [x for x in everyone if not _known(x[1], already)]
+    while 1 + len(people) > slots and any(str(x[1]).endswith(" (outfit)") for x in people):  # outfit photos give way first
+        k = max(j for j, x in enumerate(people) if str(x[1]).endswith(" (outfit)"))
+        del people[k]
     need = 1 + len(people)
     if need > slots:
         more = "Add Load Image nodes to your Qwen workflow, upload it again and map them" if need <= 4 else \
@@ -1211,7 +1255,7 @@ def ideogram_inputs(proj, beat):
     if not slots:
         return [], []
     rfiles, rnames = ref_files_for(proj, beat)
-    return rfiles[:slots], rnames[:slots]
+    return fit_slots(rfiles, rnames, slots)
 
 
 def ph3_inputs(proj, beat):
@@ -1238,6 +1282,9 @@ def ph3_inputs(proj, beat):
         use = plc[:1] + people + plc[1:]
     if not slots:
         raise RuntimeError("Upload and map your P-H3 image workflow in Setup first.")
+    while len(use) > slots and any(str(x[1]).endswith(" (outfit)") for x in use):  # outfit photos give way first
+        k = max(j for j, x in enumerate(use) if str(x[1]).endswith(" (outfit)"))
+        del use[k]
     if len(use) > slots:
         if follows:
             raise RuntimeError(f"Image {i + 1} needs {len(use)} pictures but only {slots} are mapped for P-H3. "
@@ -1280,6 +1327,9 @@ def still_plan(proj, beat):
     film = cfg()["film"]
     if beat.get("wardrobe", "").strip() and beat["wardrobe"].strip().lower() not in prompt.lower():
         prompt = f"{prompt} Clothing, exactly: {beat['wardrobe'].strip().rstrip('.')}."
+    note = outfit_note(rnames)
+    if note:
+        prompt = f"{prompt} {note}"
     stage = staging.text(proj, beat)
     if stage and stage.lower() not in prompt.lower():
         prompt = f"{prompt} {stage}"
@@ -1355,10 +1405,7 @@ def h3_plan(proj, i):
     for r in people:
         if sum(h3.same_person(r["name"], x["name"]) and r["name"].lower() == x["name"].lower() for x in people) > 1:
             raise RuntimeError(f"Two photos of {r['name']} are ticked in this scene. Keep only one.")
-    files = []
-    for c in members:
-        if c["file"] not in files:
-            files.append(c["file"])
+    files = h3.member_files(members)
     continued = beat.get("link") == "continue" and i > 0 and not h3.age_changed(proj, proj["beats"][i - 1], beat)
     prev_video = proj["beats"][i - 1].get("selected_video") if continued else None
     still = None
@@ -1704,7 +1751,7 @@ def api_render_remaining(pid):
     busy = {j["bid"] for j in list(JOBS.values())
             if j["pid"] == pid and j["kind"] == "video" and j["status"] in ("queued", "running")}
     jobs = [job_public(submit("comfy", "video", f"Scene {i + 1} (MiniMax)",
-                              job_minimax(pid, b["id"], proj["clip_seconds"]), pid, b["id"]))
+                              job_minimax(pid, b["id"], writer.beat_seconds(proj, b)), pid, b["id"]))
             for i, b in todo if b["id"] not in busy]
     return jsonify(jobs)
 
@@ -1713,6 +1760,99 @@ def api_render_remaining(pid):
 def api_join(pid):
     load_project(pid)
     return jsonify(job_public(submit("comfy", "join", "Join film", job_join(pid), pid)))
+
+
+def _tc(frames, fps=h3.FPS):
+    f = int(round(frames))
+    return f"{f // (fps * 3600):02d}:{f // (fps * 60) % 60:02d}:{f // fps % 60:02d}:{f % fps:02d}"
+
+
+def job_editor_export(pid):
+    """Everything an editor needs: clips named in order, an EDL for DaVinci Resolve and others, the stills, and a shot list."""
+    def run(job):
+        import csv
+        import zipfile
+        proj = load_project(pid)
+        base = slugify(proj.get("title") or proj["name"]) or "film"
+        out = pdir(pid) / "editor_export"
+        shutil.rmtree(out, ignore_errors=True)
+        (out / base / "clips").mkdir(parents=True)
+        (out / base / "stills").mkdir()
+        rows, edl, rec, missing, unread = [], [], 0, [], []
+        edl.append(f"TITLE: {proj.get('title') or proj['name']}")
+        edl.append("FCM: NON-DROP FRAME")
+        edl.append("")
+        n = 0
+        for i, b in enumerate(proj["beats"]):
+            job["progress"] = i / max(1, len(proj["beats"]))
+            stem = f"{i + 1:03d}_{slugify(b.get('title') or 'scene')[:40] or 'scene'}"
+            vname, iname = b.get("selected_video"), b.get("selected_image")
+            vpath = media_dir(pid, "videos") / vname if vname else None
+            ipath = media_dir(pid, "images") / iname if iname else None
+            secs = 0.0
+            if vpath and vpath.exists():
+                shutil.copy2(vpath, out / base / "clips" / f"{stem}.mp4")
+                try:
+                    secs = h3.probe(vpath)["seconds"]
+                except Exception:  # noqa: a clip we can't read still goes in the folder
+                    secs = 0.0
+                if not secs:
+                    unread.append(i + 1)
+                if secs:
+                    n += 1
+                    frames = int(round(secs * h3.FPS))
+                    edl.append(f"{n:03d}  AX       AA/V  C        {_tc(0)} {_tc(frames)} {_tc(rec + 3600 * h3.FPS)} {_tc(rec + frames + 3600 * h3.FPS)}")
+                    edl.append(f"* FROM CLIP NAME: {stem}.mp4")
+                    edl.append("")
+                    rec += frames
+            else:
+                missing.append(i + 1)
+            if ipath and ipath.exists():
+                shutil.copy2(ipath, out / base / "stills" / f"{stem}{ipath.suffix}")
+            rows.append({
+                "scene": i + 1, "file": f"{stem}.mp4" if secs or (vpath and vpath.exists()) else "", "seconds": round(secs, 2),
+                "planned_seconds": writer.beat_seconds(proj, b),
+                "title": b.get("title", ""), "location": b.get("location", ""), "characters": ", ".join(b.get("characters", [])),
+                "shot_size": b.get("shot_size", ""), "angle": b.get("angle", ""), "shot_type": b.get("shot_type", ""),
+                "camera_move": b.get("move", ""), "dialogue": (b.get("dialogue") or "").replace("\n", " / "),
+                "action": b.get("action", ""), "image_prompt": b.get("image_prompt", ""), "video_prompt": b.get("video_prompt", ""),
+                "wardrobe": b.get("wardrobe", "")})
+        (out / base / f"{base}.edl").write_text("\n".join(edl), encoding="utf-8")
+        with open(out / base / "shotlist.csv", "w", newline="", encoding="utf-8-sig") as f:
+            wr = csv.DictWriter(f, fieldnames=list(rows[0].keys()) if rows else ["scene"])
+            wr.writeheader()
+            wr.writerows(rows)
+        (out / base / "README.txt").write_text(
+            "Clips are numbered in story order. In DaVinci Resolve: File > Import > Timeline > Import AAF, EDL, XML... and choose the .edl file.\n"
+            f"If Resolve asks, point it at the clips folder (or import the clips into the media pool first; they are matched by file name). Timeline: {h3.FPS} fps.\n"
+            "shotlist.csv has every scene's shot size, angle, shot type, camera move, dialogue and prompts. The stills folder holds the chosen picture of each scene.\n"
+            + (f"Scenes without a video yet (not in the timeline): {', '.join(map(str, missing))}.\n" if missing else "")
+            + (f"Scenes whose clip length could not be read (the file is in clips but not in the timeline): {', '.join(map(str, unread))}.\n" if unread else ""), encoding="utf-8")
+        zpath = out / f"{base}-for-editor.zip"
+        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+            for fpath in (out / base).rglob("*"):
+                if fpath.is_file():
+                    z.write(fpath, fpath.relative_to(out))
+        job["message"] = f"Export ready: {n} clips in the timeline" + (f"; {len(missing)} scenes still have no video" if missing else "") + (f"; {len(unread)} clips could not be read" if unread else "")
+
+        def done(p):
+            p["editor_export"] = {"file": zpath.name, "created": now(), "clips": n, "missing": missing}
+        update_project(pid, done)
+    return run
+
+
+@app.route("/api/projects/<pid>/editor-export", methods=["POST"])
+def api_editor_export(pid):
+    load_project(pid)
+    return jsonify(job_public(submit("tools", "editor_export", "Export for editor", job_editor_export(pid), pid)))
+
+
+@app.route("/editor-export/<pid>")
+def editor_export_file(pid):
+    ex = load_project(pid).get("editor_export") or {}
+    if not ex.get("file"):
+        return jsonify(error="Nothing exported yet."), 404
+    return send_from_directory(pdir(pid) / "editor_export", ex["file"], as_attachment=True)
 
 
 @app.route("/film/<pid>")
@@ -1764,7 +1904,7 @@ def api_plan(pid):
 BEAT_FIELDS = {"title", "summary", "characters", "location", "shot", "image_prompt", "video_prompt",
                "dialogue", "refs", "selected_image", "selected_video", "link", "wardrobe", "scene_card",
                "action", "camera", "sound", "approved", "prompt_override", "use_still", "ages", "still_follow", "outfits",
-               "blocking", "shot_size", "angle"}
+               "blocking", "shot_size", "angle", "move", "shot_type", "seconds"}
 
 
 @app.route("/api/projects/<pid>/beats", methods=["POST"])
@@ -1778,6 +1918,30 @@ def api_beat_add(pid):
         p["beats"].insert(pos, b)
     update_project(pid, add)
     return jsonify(load_project(pid))
+
+
+@app.route("/api/projects/<pid>/beats/<bid>/add-shot", methods=["POST"])
+def api_add_shot(pid, bid):
+    """A new shot right after this one, in the same place with the same people, outfits and positions."""
+    new = {}
+
+    def op(p):
+        k = next((i for i, x in enumerate(p["beats"]) if x["id"] == bid), None)
+        if k is None:
+            raise KeyError(bid)
+        base = p["beats"][k]
+        nb = blank_beat(
+            title="New shot", summary="", characters=list(base.get("characters", [])), ages=dict(base.get("ages", {})),
+            location=base.get("location", ""), wardrobe=base.get("wardrobe", ""), outfits=dict(base.get("outfits") or {}),
+            blocking=copy.deepcopy(base.get("blocking") or {}), scene_card=dict(base.get("scene_card", {})),
+            refs=list(base.get("refs", [])), refs_manual=base.get("refs_manual", False), link="new_shot",
+            shot_size="", angle=base.get("angle", ""), move="", shot_type="")
+        p["beats"].insert(k + 1, nb)
+        new["id"] = nb["id"]
+    update_project(pid, op)
+    out = load_project(pid)
+    out["_new_beat"] = new.get("id")
+    return jsonify(out)
 
 
 @app.route("/api/projects/<pid>/beats/<bid>", methods=["PATCH", "DELETE"])
@@ -1799,6 +1963,11 @@ def api_beat(pid, bid):
                 b[k] = v
                 if k == "refs":
                     b["refs_manual"] = True
+                if k == "seconds":
+                    try:
+                        b["seconds"] = max(2, min(30, int(float(v)))) if str(v).strip() else ""
+                    except (TypeError, ValueError):
+                        b["seconds"] = ""
                 if k == "blocking":
                     b["blocking"] = {n: staging.clean_person(x) for n, x in (v or {}).items() if isinstance(x, dict)}
                     for g in staging.scenes(p["beats"]):
@@ -1808,7 +1977,7 @@ def api_beat(pid, bid):
                                 for n, x in b["blocking"].items():
                                     if n in (later.get("blocking") or {}) and later["blocking"][n] == old_block.get(n):
                                         later["blocking"][n] = dict(x)
-                if k in ("blocking", "shot_size", "angle"):
+                if k in ("blocking", "shot_size", "angle", "shot_type"):
                     b["shot"] = staging.shot_text(b) or b.get("shot", "")
                 if k == "outfits":
                     b["outfits"] = writer.clean_outfits(p.get("costumes"), v)
@@ -1962,7 +2131,7 @@ def api_beat_video(pid, bid):
             raise ApiError("Approve this scene first (check the dialogue, then tick Approved).")
     elif not b.get("selected_image"):
         raise ApiError("Pick a still image for this scene first.")
-    seconds = float(body.get("seconds") or proj["clip_seconds"])
+    seconds = float(body.get("seconds") or writer.beat_seconds(proj, b))
     seconds = int(seconds) if seconds == int(seconds) else seconds
     n = next(k for k, x in enumerate(proj["beats"]) if x["id"] == bid) + 1
     label = f"Scene {n} ({'LTX' if backend == 'ltx' else 'MiniMax'})"
@@ -2018,12 +2187,51 @@ def api_ref_edit(pid, rid):
     return jsonify(load_project(pid))
 
 
+@app.route("/api/projects/<pid>/refs/<rid>/body", methods=["POST"])
+def api_ref_body_add(pid, rid):
+    """A full-length photo of this person wearing one outfit (A, B, C...). Empty outfit = any."""
+    f = request.files.get("file")
+    ext = Path(f.filename).suffix.lower() if f else ""
+    if not f or ext not in IMG_EXT:
+        raise ApiError("Choose a png / jpg / webp full-length photo.")
+    outfit = re.sub(r"[^A-Za-z0-9]", "", request.form.get("outfit") or "")[:3].upper()
+    fn = f"{rid}_body{uuid.uuid4().hex[:5]}{ext}"
+    load_project(pid)
+    f.save(media_dir(pid, "refs") / fn)
+
+    def op(p):
+        r = next((x for x in p["refs"] if x["id"] == rid), None)
+        if not r or r.get("kind") != "person":
+            (media_dir(pid, "refs") / fn).unlink(missing_ok=True)
+            raise ApiError("Add full-length photos to a person's photo.", 404)
+        bodies = [b for b in r.get("bodies") or [] if str(b.get("outfit", "")).upper() != outfit or not outfit]
+        for b in (r.get("bodies") or []):
+            if outfit and str(b.get("outfit", "")).upper() == outfit:  # replaces the old photo of that outfit
+                (media_dir(pid, "refs") / b["file"]).unlink(missing_ok=True)
+        r["bodies"] = bodies + [{"file": fn, "outfit": outfit}]
+    update_project(pid, op)
+    return jsonify(load_project(pid))
+
+
+@app.route("/api/projects/<pid>/refs/<rid>/body/<fn>", methods=["DELETE"])
+def api_ref_body_del(pid, rid, fn):
+    def op(p):
+        r = next((x for x in p["refs"] if x["id"] == rid), None)
+        if r:
+            r["bodies"] = [b for b in r.get("bodies") or [] if b["file"] != fn]
+            (media_dir(pid, "refs") / Path(fn).name).unlink(missing_ok=True)
+    update_project(pid, op)
+    return jsonify(load_project(pid))
+
+
 @app.route("/api/projects/<pid>/refs/<rid>", methods=["DELETE"])
 def api_ref_del(pid, rid):
     def op(p):
         r = next((x for x in p["refs"] if x["id"] == rid), None)
         if r:
             (media_dir(pid, "refs") / r["file"]).unlink(missing_ok=True)
+            for b in r.get("bodies") or []:
+                (media_dir(pid, "refs") / b["file"]).unlink(missing_ok=True)
         p["refs"] = [x for x in p["refs"] if x["id"] != rid]
         for b in p["beats"]:
             b["refs"] = [x for x in b["refs"] if x != rid]

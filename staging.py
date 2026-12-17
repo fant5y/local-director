@@ -8,6 +8,8 @@ import re
 
 SIZES = ["establishing wide", "wide", "medium", "medium close-up", "close-up", "over-the-shoulder", "insert"]
 ANGLES = ["eye level", "low angle", "high angle"]
+MOVES = ["static", "push in", "pull out", "pan left", "pan right", "tilt up", "tilt down", "tracking", "handheld", "crane up", "orbit"]
+TYPES = ["single", "two-shot", "group", "over-the-shoulder", "point of view", "insert"]
 SIDES = ["left", "centre", "right"]
 DEPTHS = ["foreground", "midground", "background"]
 FACING = ["left", "right", "camera", "away"]
@@ -45,6 +47,32 @@ def clean_size(v):
     for word, size in _SIZE_WORDS:
         if re.search(r"(?<![a-z])" + re.escape(word), t):
             return size
+    return ""
+
+
+def clean_move(v):
+    t = " ".join(str(v or "").lower().replace("_", " ").replace("-", " ").split())
+    if not t:
+        return ""
+    if t in MOVES:
+        return t
+    for word, m in (("push", "push in"), ("dolly in", "push in"), ("zoom in", "push in"), ("pull", "pull out"), ("dolly out", "pull out"),
+                    ("zoom out", "pull out"), ("pan left", "pan left"), ("pan right", "pan right"), ("pan", "pan right"),
+                    ("tilt up", "tilt up"), ("tilt down", "tilt down"), ("tilt", "tilt up"), ("track", "tracking"), ("follow", "tracking"),
+                    ("hand", "handheld"), ("crane", "crane up"), ("orbit", "orbit"), ("arc", "orbit"), ("static", "static"),
+                    ("locked", "static"), ("still", "static"), ("fixed", "static")):
+        if word in t:
+            return m
+    return ""
+
+
+def clean_type(v):
+    t = " ".join(str(v or "").lower().replace("_", " ").replace("-", " ").split())
+    for word, m in (("over the shoulder", "over-the-shoulder"), ("ots", "over-the-shoulder"), ("two", "two-shot"), ("2", "two-shot"),
+                    ("group", "group"), ("pov", "point of view"), ("point of view", "point of view"), ("insert", "insert"),
+                    ("cutaway", "insert"), ("single", "single"), ("solo", "single")):
+        if word in t:
+            return m
     return ""
 
 
@@ -151,6 +179,11 @@ def apply_plan(proj, plan, force_sets=False):
                 b["shot_size"] = size
             if angle:
                 b["angle"] = angle
+            mv, ty = clean_move(x.get("move")), clean_type(x.get("shot_type"))
+            if mv:
+                b["move"] = mv
+            if ty:
+                b["shot_type"] = ty
     fix_variety(beats)
     for b in beats:
         b["shot"] = shot_text(b) or b.get("shot", "")
@@ -174,7 +207,7 @@ def fix_variety(beats):
 
 
 def shot_text(b):
-    return ", ".join(x for x in (b.get("shot_size"), b.get("angle")) if x)
+    return ", ".join(x for x in (b.get("shot_size"), b.get("angle"), b.get("shot_type")) if x)
 
 
 def set_for(proj, b):
@@ -186,7 +219,7 @@ _FACE = {"left": "facing frame left", "right": "facing frame right", "camera": "
          "away": "turned away from the camera"}
 
 
-def text(proj, b):
+def text(proj, b, video=False):
     """The staging as plain sentences for a prompt. Empty when nothing was planned for this beat."""
     parts = []
     layout = set_for(proj, b)
@@ -195,6 +228,8 @@ def text(proj, b):
     st = shot_text(b)
     if st:
         parts.append(f"Shot: {st}.")
+    if video and b.get("move"):
+        parts.append("Camera: static, locked off." if b["move"] == "static" else f"Camera movement: {b['move']}.")
     blk = b.get("blocking") or {}
     visible = {bn(c) for c in b.get("characters", []) or []}
     seen, off = [], []
@@ -219,7 +254,7 @@ def text(proj, b):
 
 def short_text(proj, b):
     """A shorter version for video prompts: shot and positions, no layout."""
-    t = text(proj, b)
+    t = text(proj, b, video=True)
     layout = set_for(proj, b)
     return t.replace(f"The room's layout never changes: {layout.rstrip('. ')}. ", "") if layout else t
 

@@ -87,6 +87,21 @@ Shots cut together only when the room and the people stay in the same place. On 
 
 You can edit the sets in the box and change size, angle, side, facing and pose in each scene. A change to a person's position carries on to the later shots of that scene. The sentences are copied word for word into the Qwen, P-H3 and Ideogram still prompts and the MiniMax video prompt. Press **Rewrite image prompts** after planning.
 
+### Camera movement and shot type (v7g)
+Every scene now has **size, angle, shot type** (single, two-shot, group, over-the-shoulder, point of view, insert) and **camera move** (static, push in, pan, tracking, handheld and so on) as dropdowns. The writer plans them with the staging, and the storyboard cards show them as short tags (WS, MCU, CU, OTS). Camera moves go into the video prompt only, not the still.
+
+### Add a shot here (v7g)
+Open any scene and press **+ Shot after**. The new shot starts in the same place with the same people, outfits and positions, so you can add a cutaway or a reaction without redoing the staging.
+
+### Export for editor (v7g)
+**Export for editor** on the Storyboard tab builds one zip: the chosen clips named in story order (`001_title.mp4`), a `.edl` timeline, `shotlist.csv` (shot size, angle, type, move, dialogue, prompts for every scene) and the chosen stills. In DaVinci Resolve use File, Import, Timeline, then pick the `.edl`; clips are matched by file name. The download starts when the zip is ready. Scenes without a video yet are listed in the zip's `README.txt`.
+
+### Clip length per scene (v7h)
+Every scene uses the film's default clip length (Story tab, "Seconds per video clip") unless you change it. Open a scene and choose **Clip length** (3 to 20 seconds) in the Script section; scenes you changed show a small "6 s" tag. The setting is used when that scene is rendered, in the film's total length, in the music timing, and for the dialogue check: the scene tells you how many seconds its dialogue needs, and "Split long dialogue" uses the scene's own length. Check which clip lengths your MiniMax workflow accepts; very long clips may not render as expected.
+
+### Full-length outfit photos (v7i)
+A headshot gives the face; a full-length photo gives the clothes. On the Story tab, open **Headshot & scene references**, and under a person's photo choose the outfit letter (the same A, B, C as in the Costumes box) and press **+ Add** to upload a full-length photo wearing that outfit. When a scene uses that outfit, the photo is sent right after the face photo. The prompts tell the model which picture is the face and which is the outfit, and to copy every garment, colour, shade and accessory (a dupatta stays on if the photo shows it). If the written costume and the photo differ, the photo wins. A scene whose outfit has no photo still uses the written costume. If the workflow has too few picture slots, the outfit photos are dropped first, so the faces are always sent.
+
 ### Dialogue limit
 A video clip carries about 10 seconds of speech (roughly 20 words, 2 to 3 short sentences). The planner splits longer exchanges, and "Split long dialogue" does the same for a film you already planned.
 
@@ -112,6 +127,9 @@ The red message says which service failed and why. The last raw reply is saved i
 4. Double-click `start.bat`.
 
 ## Changelog
+- **v7i** Full-length outfit photos per outfit, used for the clothes while the headshot is used for the face.
+- **v7h** Clip length per scene, with the film's default used when you don't change it.
+- **v7g** New layout: collapsible sections (open and closed state is remembered), a two-pane scene editor, film-frame storyboard cards with shot tags. Camera move and shot type dropdowns, **+ Shot after**, and **Export for editor** (clips, EDL, shot list).
 - **v7f** Sets and staging: a fixed layout per place, fixed positions per scene (180-degree rule), and varied shot sizes and angles.
 - **v7e** Costume plan: locked outfits per character, copied into every prompt.
 - **v7d** Ideogram image model with JSON prompts.
