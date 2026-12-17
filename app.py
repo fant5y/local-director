@@ -6,6 +6,7 @@ Start with start.bat (Windows) or `python app.py`.
 import copy
 import io
 import json
+import logging
 import math
 import os
 import queue
@@ -65,6 +66,20 @@ DEFAULT_CONFIG = {
     "mappings": {s: {} for s in SLOTS},
     "minimax": {"skip_loras": [], "show_frame_to_prompt": True, "width": 0, "height": 0},
 }
+
+class PollingLogFilter(logging.Filter):
+    """Hide successful dashboard polls while retaining failed requests."""
+
+    def filter(self, record):
+        if record.levelno != logging.INFO:
+            return True
+        return not re.search(
+            r'"GET /api/(?:jobs|status) HTTP/[\d.]+" (?:200|304) ',
+            record.getMessage(),
+        )
+
+
+logging.getLogger("werkzeug").addFilter(PollingLogFilter())
 
 app = Flask(__name__, static_folder=str(BASE / "static"), static_url_path="/static")
 LOCK = threading.RLock()
