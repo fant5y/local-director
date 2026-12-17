@@ -154,3 +154,5 @@ The red message says which service failed and why. The last raw reply is saved i
 
 ## License
 MIT. See [LICENSE](LICENSE). The software is provided "as is", without warranty of any kind.
+
+No model weights are included. You must obtain each model or service yourself and follow its license and terms, which may limit commercial use or where it can be used. MiniMax H3 and P-H3 exclude the US, EU, UK and South Korea without separate permission. Qwen-Image 2.1 is non-commercial without a separate license. Ideogram and LTX have their own commercial conditions.
