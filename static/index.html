@@ -214,6 +214,7 @@ a.b{display:inline-block;text-decoration:none;color:var(--text);border:1px solid
 .bimg .x{position:absolute;right:0;top:-2px;color:#fff;text-shadow:0 0 4px #000}
 .addbody{cursor:pointer;margin:0;display:inline-block;text-align:center;white-space:nowrap;flex:none}
 .bodies .row2{display:flex;gap:6px;align-items:center}.bodies .row2 select{flex:1;min-width:0}
+.stillbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:12px 0 6px}.stillbar b{margin-right:4px;font:600 13px Sora,sans-serif}
 </style>
 </head>
 <body>
@@ -322,6 +323,7 @@ function renderStory(){
   <div class="card" data-acc="costumes"><h2>Costumes <small>what each character wears, decided once and copied word for word into every scene</small></h2>
     <textarea id="f_cost" style="min-height:130px" placeholder="Maya&#10;A: orange cotton kurta, beige salwar, loose braid&#10;B: white floral top, pink dupatta, jeans&#10;Raj&#10;A: grey crew-neck t-shirt, loose trousers">${esc(costText(p.costumes))}</textarea>
     <div class="hint">One name per block, then one line per outfit (A, B, C). The writer picks the outfit letter for each scene, and changes it only when the story gives a reason. Edit freely: scenes are updated when you click away.</div>
+    <label class="check"><input type="checkbox" id="f_usecost" ${p.use_costumes===false?'':'checked'}> Let the writer plan the costumes when I plan the film. Untick to take the clothes from your photos only (add full-length outfit photos under each person).</label>
     <div class="actions"><button class="b s" onclick="costumePlan(false)">👗 ${Object.keys(p.costumes||{}).length?'Choose outfits for every scene':'Let the writer decide the costumes'}</button>${Object.keys(p.costumes||{}).length?'<button class="b s" onclick="costumePlan(true)">↻ New costume list from the story</button>':''}</div></div>
   <div class="card" data-acc="sets"><h2>Sets and staging <small>the room never changes, people stay on their side of the frame, shots are varied</small></h2>
     <textarea id="f_sets" style="min-height:110px" placeholder="living room: grey sofa against the left wall, window on the right, door at the back, low table in the middle">${esc(setsText(p.sets))}</textarea>
@@ -335,6 +337,7 @@ function renderStory(){
   const save=guard(async()=>{S.project=await api('/api/projects/'+p.id,'PATCH',{name:$('#f_name').value,theme:$('#f_theme').value,duration_sec:+$('#f_dur').value,auto_length:$('#f_auto').checked,clip_seconds:+$('#f_clip').value,language:$('#f_lang').value,style_pref:$('#f_style').value,notes:$('#f_notes').value});loadProjects()});
   ['f_name','f_theme','f_lang','f_style','f_notes','f_clip','f_auto'].forEach(i=>$('#'+i).onchange=save);
   $('#f_sets').onchange=guard(async()=>{S.project=await api(`/api/projects/${p.id}/sets`,'PUT',{text:$('#f_sets').value});toast2('Sets saved.')});
+  $('#f_usecost').onchange=guard(async()=>{S.project=await api(`/api/projects/${p.id}`,'PATCH',{use_costumes:$('#f_usecost').checked});toast2($('#f_usecost').checked?'The writer will plan costumes with the film.':'No costumes will be invented. Clothes come from your photos.')});
   $('#f_cost').onchange=guard(async()=>{S.project=await api(`/api/projects/${p.id}/costumes`,'PUT',{text:$('#f_cost').value});toast2('Costumes saved; scenes updated.')});
   const longNote=()=>{const n=Math.round(+$('#f_dur').value/+$('#f_clip').value);$('#longWarn').textContent=n>60?`${n} scenes in one go is a lot. The plan can get cut off. Raise “Context size” in Setup (32768 or more), or split the film into parts of 5-8 minutes.`:''};
   const applyMode=()=>{const on=$('#f_auto').checked;$('#timerLbl').style.display=on?'none':'';$('#narrLbl').style.display=on?'':'none';$('#f_dur').disabled=on;$('#f_dur').style.opacity=on?.35:1;
@@ -415,14 +418,15 @@ function renderBoard(){
   const secs=p.beats.reduce((t,b)=>t+beatSecs(b),0),unwritten=p.beats.filter(b=>!b.action&&!b.prompt_override&&!b.legacy_prompt).length;
   const mv=p.beats.filter(b=>b.shot_size).length;
   $('#main').innerHTML=`<div class="toolbar2">
-    <div class="ttl"><b>${esc(p.title||p.name)}</b><span class="mute">${p.beats.length} scenes · about ${Math.floor(secs/60)}m ${secs%60}s · ${p.beats.filter(b=>b.approved).length} approved · ${p.beats.filter(b=>b.videos.length).length} with video</span></div><div class="sp"></div>
+    <div class="ttl"><b>${esc(p.title||p.name)}</b><span class="mute">${p.beats.length} scenes · about ${Math.floor(secs/60)}m ${secs%60}s · ${p.beats.filter(b=>b.approved).length} approved · ${p.beats.filter(b=>b.still_ok).length} stills approved · ${p.beats.filter(b=>b.videos.length).length} with video</span></div><div class="sp"></div>
     <button class="b" onclick="addScene()">+ Scene</button>
     <details class="menu"><summary class="b">Tools ▾</summary><div class="pop">
       <button onclick="stagingPlan()">🎬 Plan positions and shots${mv?' again':''}</button>
       <button title="Rewrites only the image prompts, in the style of the image model chosen in Setup." onclick="rewriteImages()">↻ Rewrite image prompts for ${imgModelName()}</button>
       <button onclick="splitSpeech()">✂ Split long dialogue into more scenes</button>
       ${unwritten?`<button onclick="writeMissing()">✍ Write missing scripts (${unwritten})</button>`:''}
-      <hr><button onclick="imagesAll()">🖼 Make stills for scenes without one</button>
+      <hr><button onclick="nextStill()">▶ Make the next still (one at a time, you approve each)</button>
+      <button onclick="imagesAll()">🖼 Make stills for scenes without one</button>
       <button onclick="refsOnly()">All scenes: start from references only</button>
       <hr><button onclick="exportAll()">Save storyboard files to a folder</button>
       ${p.editor_export?`<a href="/editor-export/${p.id}">⬇ Download the last editor export (${esc(p.editor_export.created)})</a>`:''}
@@ -436,7 +440,7 @@ function renderBoard(){
     const bj=beatJobs(b.id);
     const thumb=b.selected_video?`<video src="${media('videos',b.selected_video)}#t=0.1" muted preload="metadata" style="width:100%;height:100%;object-fit:cover"></video>`:b.selected_image?`<img src="${media('images',b.selected_image)}" loading="lazy">`:(b.action||b.legacy_prompt?'not rendered yet':'no script yet');
     return `<div class="scene ${S.open===b.id?'open':''}" onclick="openBeat('${b.id}')"><div class="thumb">${thumb}
-      <span class="num">${i+1}${b.link==='continue'&&i?' ↳':''}</span><div class="badges">${bj.length?`<span class="badge run">⏳ ${esc(bj[0].kind)}</span>`:''}${isStale(i)?'<span class="badge w">previous changed</span>':''}${b.approved?'<span class="badge ok">✓ approved</span>':''}${b.videos.length?`<span class="badge v">🎬 ${b.videos.length}</span>`:''}</div></div>
+      <span class="num">${i+1}${b.link==='continue'&&i?' ↳':''}</span><div class="badges">${bj.length?`<span class="badge run">⏳ ${esc(bj[0].kind)}</span>`:''}${isStale(i)?'<span class="badge w">previous changed</span>':''}${b.approved?'<span class="badge ok">✓ approved</span>':''}${b.still_ok?'<span class="badge ok">still ✓</span>':''}${b.videos.length?`<span class="badge v">🎬 ${b.videos.length}</span>`:''}</div></div>
       <div class="t"><b>${esc(b.title)}</b><div class="tags">${tagChips(b)}</div><span>${esc(b.dialogue||b.summary)}</span></div></div>`}).join('')}</div>`;
 }
 const rewriteImages=guard(async()=>{if(!confirm('Rewrite the image prompt of every scene for the image model chosen in Setup? Dialogue, video prompts and the camera stay as they are.'))return;await api(`/api/projects/${P().id}/rewrite-images`,'POST');pollJobs()});
@@ -542,7 +546,7 @@ function drawMedia(){
   const i=P().beats.indexOf(b);
   const showVid=b.selected_video&&b._view!=='image';
   const busy=beatJobs(b.id);
-  const sig=JSON.stringify([b.id,showVid,b.selected_video,b.selected_image,b.images,b.videos.map(v=>v.file),b.link,b.refs,isStale(i),busy.map(j=>j.message),i&&P().beats[i-1].selected_video]);
+  const sig=JSON.stringify([b.still_ok,b.id,showVid,b.selected_video,b.selected_image,b.images,b.videos.map(v=>v.file),b.link,b.refs,isStale(i),busy.map(j=>j.message),i&&P().beats[i-1].selected_video]);
   if($('#dMedia').dataset.sig===sig)return;
   $('#dMedia').dataset.sig=sig;
   const prev=i&&b.link==='continue'&&!ageJump(P().beats[i-1],b)?P().beats[i-1]:null;
@@ -552,6 +556,8 @@ function drawMedia(){
       ${b.videos.map(v=>`<div class="take ${v.file===b.selected_video?'sel':''}" onclick="selVid('${v.file}')"><video src="${media('videos',v.file)}#t=0.1" muted preload="metadata"></video><em>${v.backend}</em><button class="x" onclick="event.stopPropagation();delMedia('${v.file}')">×</button></div>`).join('')}</div>
     ${isStale(i)?'<div class="warn">The previous scene now uses a different clip. Re-render this one so the join stays smooth.</div>':''}
     ${prev?`<div class="hint">Starts from the last frame of scene ${i}${prev.selected_video?'':' — render that first'}.</div>`:''}
+    <div class="stillbar"><b>Still</b><button class="b s" onclick="genImg(1)">Make still</button><button class="b s" onclick="genImg(4)">×4 takes</button><button class="b s" onclick="$('#upImg').click()">⬆ My own image</button>
+      ${b.selected_image?`<button class="b s ${b.still_ok?'':'p'}" onclick="approveStill()">${b.still_ok?'✓ Still approved (click to undo)':'✓ Approve this still'}</button>`:''}</div>
     <div class="actions"><button class="b p" onclick="genVid('minimax')">🎬 Render this clip (MiniMax)</button></div>
     ${busy.map(j=>`<div class="hint">⏳ ${esc(j.label)}: ${esc(j.message)}</div>`).join('')}`;
 }
@@ -559,6 +565,8 @@ const selImg=guard(async f=>{const b=curBeat();S.project=await api(`/api/project
 const selVid=guard(async f=>{const b=curBeat();S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',{selected_video:f});drawMedia();renderBoardIf()});
 const delMedia=guard(async f=>{if(!confirm('Delete this file?'))return;S.project=await api(`/api/projects/${P().id}/beats/${S.open}/media`,'DELETE',{file:f});drawMedia();renderBoardIf()});
 const uploadImg=guard(async inp=>{const f=inp.files[0];if(!f)return;const fd=new FormData();fd.append('file',f);S.project=await api(`/api/projects/${P().id}/beats/${S.open}/upload-image`,'POST',fd);inp.value='';toast2('Image added. This clip will now open on it.');openBeat(S.open)});
+const approveStill=guard(async()=>{const b=curBeat();const on=!b.still_ok;S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',{still_ok:on});drawMedia();renderBoardIf();if(on){const nx=P().beats.findIndex(x=>!x.still_ok);toast2(nx>=0?`Still approved. Next: scene ${nx+1}. Use Tools, “Make the next still”.`:'Every still is approved. Now render the clips.')}});
+const nextStill=guard(async()=>{const r=await api(`/api/projects/${P().id}/next-still`,'POST',{});toast2(`Making the still for scene ${r.scene}. Open it when it finishes, then approve it.`);pollJobs();openBeat(P().beats[r.scene-1].id)});
 const genImg=guard(async n=>{await api(`/api/projects/${P().id}/beats/${S.open}/image`,'POST',{count:n});pollJobs()});
 const genVid=guard(async be=>{if(document.activeElement)document.activeElement.blur();await new Promise(r=>setTimeout(r,250));await api(`/api/projects/${P().id}/beats/${S.open}/video`,'POST',{backend:be,seconds:beatSecs(curBeat())});toast2('Video queued. It runs one at a time after any earlier ComfyUI jobs.');pollJobs()});
 const rewritePrompts=guard(async()=>{if(!confirm('Replace this scene’s script with a new one?'))return;await api(`/api/projects/${P().id}/beats/${S.open}/prompts`,'POST');pollJobs()});
