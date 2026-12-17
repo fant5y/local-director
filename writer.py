@@ -596,6 +596,10 @@ def parse_costumes(text):
 
 def costume_block(proj):
     c = proj.get("costumes") or {}
+    if not c and not proj.get("use_costumes", True):
+        return ("\nCLOTHES COME FROM THE PHOTOS: the cast's reference photos show what each person wears. Do NOT invent or "
+                "describe clothes anywhere: leave every beat's \"wardrobe\" and \"outfits\" empty and write no garments in "
+                "the action or the image prompt.\n")
     if not c:
         return ""
     return ("\nCOSTUME LIST (decided for the whole film; each beat names the outfit letter every visible person wears, "

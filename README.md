@@ -102,6 +102,12 @@ Every scene uses the film's default clip length (Story tab, "Seconds per video c
 ### Full-length outfit photos (v7i)
 A headshot gives the face; a full-length photo gives the clothes. On the Story tab, open **Headshot & scene references**, and under a person's photo choose the outfit letter (the same A, B, C as in the Costumes box) and press **+ Add** to upload a full-length photo wearing that outfit. When a scene uses that outfit, the photo is sent right after the face photo. The prompts tell the model which picture is the face and which is the outfit, and to copy every garment, colour, shade and accessory (a dupatta stays on if the photo shows it). If the written costume and the photo differ, the photo wins. A scene whose outfit has no photo still uses the written costume. If the workflow has too few picture slots, the outfit photos are dropped first, so the faces are always sent.
 
+### Costume plan switch (v7j)
+On the Story tab, under Costumes, untick **Let the writer plan the costumes when I plan the film**. The writer then invents no clothes: wardrobe and outfits stay empty, and the clothes come only from your photos (add full-length outfit photos under each person). You can still press "Let the writer decide the costumes" at any time.
+
+### One still at a time, with approval (v7j)
+Tools -> **Make the next still (one at a time, you approve each)** makes the still for the first scene you have not approved, and only that scene. It will not start the next one until you open the scene, pick the take you like and press **Approve this still**. Each scene has a Still bar under its picture (Make still, x4 takes, My own image, Approve this still). Making a new image, or choosing another take, removes the approval. Scene cards show "still ok" once approved, and the top bar counts approved stills. "Make stills for scenes without one" still makes them all at once.
+
 ### Dialogue limit
 A video clip carries about 10 seconds of speech (roughly 20 words, 2 to 3 short sentences). The planner splits longer exchanges, and "Split long dialogue" does the same for a film you already planned.
 
@@ -127,6 +133,8 @@ The red message says which service failed and why. The last raw reply is saved i
 4. Double-click `start.bat`.
 
 ## Changelog
+- **v7k** The place picture is no longer dropped when people and outfit photos fill the workflow's slots; Qwen is told which picture is the location; the picture list names each picture (face, clothes with outfit letter, place).
+- **v7j** Switch to turn the writer's costume plan off. One still at a time with Approve this still.
 - **v7i** Full-length outfit photos per outfit, used for the clothes while the headshot is used for the face.
 - **v7h** Clip length per scene, with the film's default used when you don't change it.
 - **v7g** New layout: collapsible sections (open and closed state is remembered), a two-pane scene editor, film-frame storyboard cards with shot tags. Camera move and shot type dropdowns, **+ Shot after**, and **Export for editor** (clips, EDL, shot list).

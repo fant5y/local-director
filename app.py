@@ -271,7 +271,7 @@ def new_project(name):
         "language": c["language"],
         "style_pref": "", "auto_length": True,
         "title": "", "logline": "", "style_bible": "",
-        "characters": [], "locations": [], "refs": [], "beats": [], "costumes": {}, "sets": {}, "schema": 4,
+        "characters": [], "locations": [], "refs": [], "beats": [], "costumes": {}, "sets": {}, "use_costumes": True, "schema": 4,
     }
     pdir(pid).mkdir(parents=True, exist_ok=True)
     save_project(proj)
@@ -291,7 +291,7 @@ def blank_beat(**kw):
          "refs": [], "images": [], "selected_image": None, "videos": [], "selected_video": None,
          "link": "new_shot", "wardrobe": "", "scene_card": {}, "action": "", "camera": "", "sound": "",
          "approved": False, "review_note": "", "prompt_override": "", "use_still": False, "ages": {}, "refs_manual": False, "legacy_prompt": "",
-         "still_follow": True, "outfits": {}, "blocking": {}, "shot_size": "", "angle": "", "move": "", "shot_type": "", "seconds": ""}
+         "still_follow": True, "outfits": {}, "blocking": {}, "shot_size": "", "angle": "", "move": "", "shot_type": "", "seconds": "", "still_ok": False}
     b.update(kw)
     return b
 
@@ -1002,7 +1002,7 @@ def job_plan(pid):
         if not proj["theme"].strip():
             raise RuntimeError("Write your story first.")
         llm = cfg()["llm"]
-        if not proj.get("costumes"):
+        if not proj.get("costumes") and proj.get("use_costumes", True):
             job["message"] = "Deciding what each character wears..."
             try:
                 found = writer.costume_plan(llm, proj, _notify(job), lambda: job["cancel"])
@@ -1134,15 +1134,19 @@ def ref_files_for(proj, beat):
     return files, names
 
 
-def fit_slots(files, names, slots):
-    """Too many pictures for the workflow: drop the full-length outfit photos first (last one first), then cut the rest."""
+def fit_slots(files, names, slots, keep=()):
+    """Too many pictures for the workflow: drop the full-length outfit photos first (last one first), then the last
+    pictures. Pictures whose label is in `keep` (the place) are dropped only as a very last resort."""
     files, names = list(files), list(names)
     while len(files) > slots:
         k = next((j for j in range(len(names) - 1, -1, -1) if str(names[j] or "").endswith(" (outfit)")), None)
         if k is None:
             break
         del files[k], names[k]
-    return files[:slots], names[:slots]
+    while len(files) > slots:
+        k = next((j for j in range(len(names) - 1, -1, -1) if names[j] not in keep), len(names) - 1)
+        del files[k], names[k]
+    return files, names
 
 
 def outfit_note(names):
@@ -1159,6 +1163,15 @@ def outfit_note(names):
     return ("Reference pictures: " + "; ".join(out) + ". Copy the clothes exactly from the outfit picture: every garment and "
             "layer (a dupatta, scarf or jacket stays on if it is shown), the same colours and shades, and every accessory. "
             "If the written clothing and the outfit picture differ, the picture wins.")
+
+
+def place_note(names, places):
+    """One sentence telling Qwen which picture is the location, so it is used as the setting."""
+    for k, n in enumerate(names):
+        if n and n in places:
+            return (f"Picture {k + 1} shows the location ({n}): set the scene in this place and keep its layout, "
+                    f"furniture, materials and colours.")
+    return ""
 
 
 def _known(name, already):
@@ -1211,7 +1224,8 @@ def still_inputs(proj, beat):
     i = next(k for k, b in enumerate(proj["beats"]) if b["id"] == beat["id"])
     prev = proj["beats"][i - 1] if i else None
     if not prev or not beat.get("still_follow", True) or h3.age_changed(proj, prev, beat):
-        f4, n4 = fit_slots(rfiles, rnames, 4)
+        places = {r["name"] for r in proj["refs"] if r.get("kind") == "place"}
+        f4, n4 = fit_slots(rfiles, rnames, 4, places)
         return f4, n4, False
     name = prev.get("selected_image")
     path = media_dir(proj["id"], "images") / name if name else None
@@ -1225,16 +1239,17 @@ def still_inputs(proj, beat):
     already = {n.lower() for n in scene_people(proj, prev)}
     # people already visible in the previous still do not get a headshot again, or the model draws them twice
     people = everyone if cfg()["film"].get("chain_headshots") else [x for x in everyone if not _known(x[1], already)]
-    while 1 + len(people) > slots and any(str(x[1]).endswith(" (outfit)") for x in people):  # outfit photos give way first
+    plc = [x for x in pairs if x[1] in places][:1]  # one place picture is always kept
+    while 1 + len(people) + len(plc) > slots and any(str(x[1]).endswith(" (outfit)") for x in people):  # outfit photos give way first
         k = max(j for j, x in enumerate(people) if str(x[1]).endswith(" (outfit)"))
         del people[k]
-    need = 1 + len(people)
+    need = 1 + len(people) + len(plc)
     if need > slots:
         more = "Add Load Image nodes to your Qwen workflow, upload it again and map them" if need <= 4 else \
             "Qwen takes 4 pictures at most, so select fewer people"
-        raise RuntimeError(f"Scene {i + 1} needs {need} picture slots (previous still + {len(people)} new people) "
+        raise RuntimeError(f"Scene {i + 1} needs {need} picture slots (previous still + {len(people)} new people{' + the place' if plc else ''}) "
                            f"but only {slots} are mapped. {more}, or untick 'Still follows the previous still'.")
-    use = (people + [x for x in pairs if x[1] in places])[:slots - 1]
+    use = people + plc
     return [path] + [x[0] for x in use], [None] + [x[1] for x in use], True
 
 
@@ -1330,6 +1345,9 @@ def still_plan(proj, beat):
     note = outfit_note(rnames)
     if note:
         prompt = f"{prompt} {note}"
+    pnote = place_note(rnames, {r["name"] for r in proj["refs"] if r.get("kind") == "place"})
+    if pnote:
+        prompt = f"{prompt} {pnote}"
     stage = staging.text(proj, beat)
     if stage and stage.lower() not in prompt.lower():
         prompt = f"{prompt} {stage}"
@@ -1378,6 +1396,7 @@ def job_image(pid, bid, count, after=None):
                 b = find_beat(p, bid)
                 b["images"].append(name)
                 b["selected_image"] = name
+                b["still_ok"] = False  # a new picture needs a fresh OK
             update_project(pid, add)
     return run
 
@@ -1673,7 +1692,7 @@ def api_projects():
 
 
 PROJECT_FIELDS = {"name", "theme", "notes", "duration_sec", "clip_seconds", "language", "style_pref", "auto_length", "score", "title",
-                  "logline", "style_bible", "characters", "locations"}
+                  "logline", "style_bible", "characters", "locations", "use_costumes"}
 
 
 @app.route("/api/projects/<pid>", methods=["GET", "PATCH", "DELETE"])
@@ -1904,7 +1923,7 @@ def api_plan(pid):
 BEAT_FIELDS = {"title", "summary", "characters", "location", "shot", "image_prompt", "video_prompt",
                "dialogue", "refs", "selected_image", "selected_video", "link", "wardrobe", "scene_card",
                "action", "camera", "sound", "approved", "prompt_override", "use_still", "ages", "still_follow", "outfits",
-               "blocking", "shot_size", "angle", "move", "shot_type", "seconds"}
+               "blocking", "shot_size", "angle", "move", "shot_type", "seconds", "still_ok"}
 
 
 @app.route("/api/projects/<pid>/beats", methods=["POST"])
@@ -1963,6 +1982,8 @@ def api_beat(pid, bid):
                 b[k] = v
                 if k == "refs":
                     b["refs_manual"] = True
+                if k == "selected_image" and v != b.get("selected_image") and "still_ok" not in body:
+                    b["still_ok"] = False
                 if k == "seconds":
                     try:
                         b["seconds"] = max(2, min(30, int(float(v)))) if str(v).strip() else ""
@@ -2056,11 +2077,51 @@ def api_upload_image(pid, bid):
     return jsonify(load_project(pid))
 
 
+@app.route("/api/projects/<pid>/next-still", methods=["POST"])
+def api_next_still(pid):
+    """One still at a time: the first scene whose still the user has not approved yet."""
+    proj = load_project(pid)
+    for i, b in enumerate(proj["beats"]):
+        if b.get("still_ok"):
+            continue
+        if b.get("images"):
+            raise ApiError(f"Scene {i + 1} has a still waiting for your OK. Open it, pick the take you like and press "
+                           f"'Approve this still'. Then make the next one.")
+        if not b["image_prompt"].strip():
+            raise ApiError(f"Scene {i + 1} has no image prompt yet. Write the scripts first.")
+        out = job_public(submit("comfy", "image", f"Still for scene {i + 1}", job_image(pid, b["id"], 1), pid, b["id"]))
+        out["scene"] = i + 1
+        return jsonify(out)
+    raise ApiError("Every scene's still is approved.")
+
+
 @app.route("/api/projects/<pid>/beats/<bid>/image", methods=["POST"])
 def api_beat_image(pid, bid):
     count = max(1, min(8, int((request.get_json(silent=True) or {}).get("count", 1))))
     find_beat(load_project(pid), bid)
     return jsonify(job_public(submit("comfy", "image", f"Image x{count}", job_image(pid, bid, count), pid, bid)))
+
+
+def pic_labels(proj, beat, files, labels):
+    """Readable names for the picture list: 'Maya (face)', 'Maya (clothes, outfit A)', 'Station (place)'."""
+    places = {r["name"] for r in proj["refs"] if r.get("kind") == "place"}
+    people = {r["name"] for r in proj["refs"] if r.get("kind") == "person"}
+    out = []
+    for f, n in zip(files, labels):
+        n = str(n)
+        base = Path(str(f)).name
+        if n.endswith(" (outfit)"):
+            who = n[:-9]
+            r = next((x for x in proj["refs"] if x["name"] == who), None)
+            letter = next((str(b.get("outfit") or "").upper() for b in (r or {}).get("bodies", []) if b["file"] == base), "")
+            out.append(f"{who} (clothes{', outfit ' + letter if letter else ''})")
+        elif n in places:
+            out.append(f"{n} (place)")
+        elif n in people:
+            out.append(f"{n} (face)")
+        else:
+            out.append(n)
+    return out
 
 
 @app.route("/api/projects/<pid>/beats/<bid>/still-prompt")
@@ -2073,7 +2134,7 @@ def api_still_prompt(pid, bid):
         _f, labels, follows, prompt = still_plan(proj, beat)
     except RuntimeError as e:
         return jsonify({"problem": str(e)})
-    out = {"prompt": prompt, "pictures": labels, "follows": follows}
+    out = {"prompt": prompt, "pictures": pic_labels(proj, beat, _f, labels), "follows": follows}
     if image_model() == "ideogram":
         warn = ideogram.problems(beat["image_prompt"])
         for r in proj["refs"]:
