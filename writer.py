@@ -267,7 +267,10 @@ def fill(tpl, **kw):
 
 SYSTEM = ("You are a film director and a Hindi-cinema screenwriter preparing a short film for an AI video model. "
           "You follow the writer's story faithfully: keep their events, order, characters, ending and any dialogue "
-          "they wrote. Do not invent new plot turns. Reply with ONE valid JSON object and nothing else.")
+          "they wrote. Respect each subject's species, design, scale and movement. Use only anatomy that fits "
+          "the subject. Give non-human subjects speech, clothing or human gestures only when supported by the "
+          "story or reference notes. Keep ordinary props and vehicles inanimate unless the story animates them. "
+          "Do not invent new plot turns. Reply with ONE valid JSON object and nothing else.")
 
 
 TIMER_RUNTIME = ("RUNTIME: about @SECONDS@ seconds. Each beat becomes ONE video clip of @CLIP@ seconds. "
@@ -283,23 +286,21 @@ BEATRULES = """BEAT RULES (always):
 1. Do NOT map beats one to one onto the "Scene X" headings of the script. Decide the number of beats from:
    narrative shift + dialogue duration -> final beat count. One script scene may become several beats, and a very small
    scene may share a beat with its neighbour.
-2. Dialogue duration audit: a video clip can carry only about 8 to 10 seconds of speech (about 20 words of Hindi, 2 to 3
-   short sentences). Check the spoken pacing of EVERY beat and put your estimate in "speech_seconds". If the lines of a
-   beat would take more than 8 to 10 seconds to say naturally, split it into several beats.
+2. Each clip lasts @CLIP@ seconds. Estimate "speech_seconds" including natural pauses for every beat.
+   Split speech longer than @CAP@ seconds (roughly @WORDS@ words) across beats.
 3. When you split long dialogue, change the picture instead of making a plain text cut:
    - Beat N: character A speaks (close-up or medium shot of A).
    - Beat N+1: character B reacts or answers (reverse shot).
    - Beat N+2 (when it helps): a cutaway or B-roll, a detail of an object or a reaction, to break up the flow.
    Say in each "summary" exactly which lines are spoken in that beat.
-4. Before you finalize the JSON, check that no single beat holds more than 2 to 3 short sentences of dialogue, so that it
-   fits the 10-second video window."""
+4. Leave enough time for visible actions and reactions within each @CLIP@-second clip."""
 
 OUTLINE = """THE STORY (follow it faithfully):
 @STORY@
 
 EXTRA NOTES: @NOTES@
 VISUAL STYLE FROM THE WRITER OF THE STORY: @STYLE@
-CAST PHOTOS (use these exact names; one line per photo, a person may have several ages):
+REFERENCE NOTES (use exact names, a human may have several ages):
 @CAST@
 @COSTUMES@
 @RUNTIME@
@@ -309,7 +310,7 @@ CAST PHOTOS (use these exact names; one line per photo, a person may have severa
 
 STYLE RULES: choose the look that best suits THIS story (palette, light, lens feel, era, mood) and write it in "style_bible".
 If the writer of the story gave a visual style, keep their choices and only expand them. Keep it consistent with calm,
-mostly static camera work: people and setting in focus at natural size; no extreme close-ups, heavy bokeh or exaggerated
+mostly static camera work: subjects and setting in focus at natural size; no extreme close-ups, heavy bokeh or exaggerated
 skin texture unless a scene truly needs one. Never put camera moves or "cinematic / epic / stunning" words in the style.
 @FIT@
 
@@ -334,10 +335,10 @@ Return JSON:
    "speech_seconds": "your estimate of how many seconds the spoken lines in this beat take, as a number (0 if silent)",
    "link": "new_shot or continue",
    "characters": ["cast names visible in this beat"],
-   "ages": {"cast name": "child | teen | young adult | adult | older"},
+   "ages": {"human name only": "child | teen | young adult | adult | older"},
    "location": "short location name with time of day",
-   "outfits": {"cast name": "outfit letter from the COSTUME LIST, for every visible character (empty object when there is no list)"},
-   "wardrobe": "English: what each visible character wears. With a COSTUME LIST leave this empty; otherwise keep it identical across beats until the story changes it",
+   "outfits": {"cast name": "outfit letter from the COSTUME LIST, only for characters in that list (otherwise empty object)"},
+   "wardrobe": "English: clothes for subjects who wear them, empty if none. With a COSTUME LIST leave this empty; otherwise keep it identical across beats until the story changes it",
    "scene_card": {
      "positions": "who is where, facing which way",
      "just_happened": "what happened immediately before",
@@ -366,18 +367,19 @@ Write the scripts for beats @FIRST@ to @LAST@ only. Their details and scene card
 
 DIALOGUE RULES (language: @LANG@):
 - Natural spoken @LANG@, as people really talk. Hindi must be in Devanagari. Correct gender and number agreement.
-- At most 2-3 short sentences and at most @WORDS@ words in total per beat: it must be spoken in under 10 seconds. Silence is allowed (empty list).
+- Use each beat's dialogue_words_max and speech_seconds_max. Allow natural pauses. Silence is allowed (empty list).
 - If the story has more speech than that for this beat, write only the part that belongs to this beat (see its summary); the other lines belong to the neighbouring beats.
 - Do not state the emotion; show it through the key object, a pause or a small action.
 - Every reply must respond to the line before it. Keep "tum / aap / tu" consistent between two people.
 
 DESCRIPTION RULES (English):
-- "action": 60-120 words, present tense, only what can be seen in @CLIP@ seconds, consistent with the scene card
+- "action": present tense, only visible motion that fits the beat's clip_seconds. Aim to stay within action_words_max.
+  No minimum. For clips up to five seconds use one clear action and at most a brief reaction. Respect scene card
   positions. Refer to leads by their exact names. Do not put dialogue here.
 - Each person is the age given in the beat's "ages"; looks, behaviour and speech must match that age. A beat with a
   child or teen stays strictly age-appropriate: no romantic, sexual or body-focused content.
 - For a "continue" beat, start from exactly where the previous beat ends: same positions, clothes and light.
-- When a beat has "staging", the action and the image prompt must keep every person on the side of the frame it states, facing
+- When a beat has "staging", the action and the image prompt must keep every subject on the side of the frame it states, facing
   the way it states, in the stated shot size, and must not move the furniture of the set layout.
 @IMGRULES@
 
@@ -396,7 +398,8 @@ REVIEW = """You are the script supervisor. Check these beats of the film "@TITLE
 1. Positions: nobody is somewhere that contradicts the scene card (for example, a person on the platform looking out of the train).
 2. Each spoken line answers the one before and fits what just happened.
 3. @LANG@ grammar, gender and number agreement, consistent form of "you", natural spoken wording.
-4. At most 2-3 short sentences and @WORDS@ words per beat (under 10 seconds of speech).
+4. Check each beat against clip_seconds, action_words_max, dialogue_words_max and speech_seconds_max.
+   Keep simple actions brief. Correct impossible anatomy or movement using the subject type and appearance notes.
 5. "continue" beats start where the previous beat ended.
 
 STORY:
@@ -419,7 +422,7 @@ HYPE_NOTE = ("Do not use these words anywhere: stunning, epic, cinematic, vibran
              "breathtaking. Plain, concrete photographic language works best.")
 BOXES_ON = ("Give every \"obj\" element a \"bbox\": [y_min, x_min, y_max, x_max], four whole numbers from 0 to 1000, Y first, "
             "[0, 0] is the top-left corner (for example a person standing in the left third: [150, 60, 950, 380]). "
-            "People must not overlap by more than a little.")
+            "Subjects must not overlap by more than a little.")
 BOXES_OFF = ("Do not use \"bbox\". Say in each \"desc\" where the element is in the frame (left, centre, right; "
              "foreground, background).")
 
@@ -443,16 +446,16 @@ IMGSPEC = {
     "ideogram": "a JSON OBJECT (not text) with high_level_description, style_description and compositional_deconstruction, exactly as the IMAGE PROMPT RULES show",
 }
 IMGRULES = {
-    "qwen": """IMAGE PROMPT RULES: for every visible person write their clothes exactly as given in the beat's "wardrobe" (same
+    "qwen": """IMAGE PROMPT RULES: for each clothed subject write the outfit exactly as given in the beat's "wardrobe" (same
 garments, same colours), never different ones.""",
     "ph3": """IMAGE PROMPT RULES (the "image_prompt" goes to the P-H3 image model, composed for @ORIENT@):
 - Open with ONE sentence naming what the picture is, for example "A candid 35mm photograph of ..." with the shot size
-  and viewpoint. Then ONE scene: the people caught in a single moment, a few concrete objects, and the light with its
+  and viewpoint. Then ONE scene: the subjects caught in a single moment, a few concrete objects, and the light with its
   source and direction (for example "low golden sunlight from the left").
 - Describe the final picture as it looks, never as an editing command. Stop once the picture is fully described.
-- Use each person's exact cast name. The app links each name to their reference photo, so do NOT describe faces or
+- Use each subject's exact cast name. The app links each name to their reference photo, so do NOT describe faces or
   features that the photo already shows. Do describe hair only if the story changes it, clothes (from the beat's
-  wardrobe), pose, gesture, facing direction, expression and where the eyes look.
+  wardrobe) and any applicable pose, orientation, gesture or gaze.
 - Describe the place with specific details. Show emotion only through posture, expression and distance.
 - @HYPE@
 - No text, logos or watermark in the picture unless the story needs it; then give the exact short words in quotes
@@ -468,16 +471,16 @@ Write it as a JSON OBJECT, not as text, in exactly this shape:
   "compositional_deconstruction": {
     "background": "the place around and behind the people: walls, furniture, windows, time of day",
     "elements": [
-      {"type": "obj", "desc": "one person or one important object"},
+      {"type": "obj", "desc": "one visible subject or important object"},
       {"type": "text", "text": "exact words that must be readable", "desc": "where the lettering is and how it looks"}
     ]
   }
 }
 - This model has no reference photos and does not know names. NEVER write a character's name inside the JSON.
-  Describe non-human subjects by form, colours, texture and distinctive features. Give each visible person their own "obj" element and describe them fully: age and gender, build, face shape, skin
+  Describe non-human subjects by form, colours, texture and distinctive features. Give each subject one "obj" element. For humans describe: age and gender, build, face shape, skin
   tone, hair, facial hair, clothes (from the beat's wardrobe), pose, hands, facing direction, expression and where the
-  eyes look. Copy the cast "look" notes word for word every time that person appears, so they look the same in every scene.
-- 3 to 7 elements, the most important first: the people, then the objects that matter. Keep each "desc" under 45 words.
+  eyes look. Copy the cast "look" notes word for word every time that subject appears, so they look the same in every scene.
+- 1 to 7 elements, the most important first: the main subjects, then the objects that matter. Keep each "desc" under 45 words.
 - The model sees no previous image, so every prompt stands alone: describe the place in full every time with the same details.
 - "style_description" follows the STYLE OF THE FILM and stays the same in every scene (same lens, same palette).
   Use "photo" for a live-action look; for an illustration use "art_style" instead of "photo", never both.
@@ -497,7 +500,7 @@ def cast_text(proj):
             continue
         if r.get("kind") in h3.SUBJECTS:
             label = h3.SUBJECTS[r["kind"]][0]
-            people.append(f"- {r['name']} ({label}): {r.get('look') or 'match the reference'}")
+            people.append(f"- {r['name']} ({label}): {r.get('look') or 'use story details'}")
             continue
         if r.get("kind") == "place":
             places.append(r["name"])
@@ -508,6 +511,10 @@ def cast_text(proj):
                           + (f". Has full-length photos for outfit {', '.join(outs)}: the picture models copy the clothes "
                              f"from them, so never invent different clothes or leave out a garment" if outs else ""))
     out = "\n".join(people) or "(no photos given - take the names from the story)"
+    sheets = [r["name"] for r in proj.get("refs", []) if r.get("sheet")]
+    if sheets:
+        out += "\nMultiple views of one subject per sheet: " + ", ".join(sheets)
+        out += ". Each appears once. Write a single scene without panels, captions or turnaround poses."
     if any(r.get("kind") in h3.SUBJECTS for r in proj.get("refs", [])):
         out += ("\nUse exact reference names in characters for visible named subjects, including props and vehicles. "
                 "Respect their form and anatomy. Only give them human traits or speech when the story calls for it.")
@@ -704,7 +711,8 @@ def outline(llm, proj, notify=None, cancelled=None):
     size = CHUNK.get(llm.get("writer"), 12)
     base = dict(STORY=proj["theme"], NOTES=proj.get("notes") or "none",
                 STYLE=(proj.get("style_pref") or "").strip() or "none given - you choose what suits this story",
-                CAST=cast_text(proj), BEATRULES=BEATRULES, COSTUMES=costume_block(proj))
+                CAST=cast_text(proj), COSTUMES=costume_block(proj),
+                BEATRULES=fill(BEATRULES, CLIP=clip, CAP=min(clip, SPEECH_CAP), WORDS=2 * min(clip, SPEECH_CAP)))
     if narrative:
         beats, head, rounds = [], {}, 0
         while rounds < 15:
@@ -735,7 +743,7 @@ def outline(llm, proj, notify=None, cancelled=None):
             if d.get("done") in (True, "true", "True") or len(got) < size and d.get("done") is not False:
                 break
         head["beats"] = beats
-        return split_long_speech(llm, head, notify, cancelled)
+        return split_long_speech(llm, head, notify, cancelled, cap=min(clip, SPEECH_CAP))
     if proj["duration_sec"] <= clip:
         runtime = f"RUNTIME: exactly one {clip}-second clip. Return exactly one beat."
         fit = "Show one complete moment. Keep dialogue brief enough to fit or use silence."
@@ -756,7 +764,7 @@ def outline(llm, proj, notify=None, cancelled=None):
     if total <= size + 3:
         runtime, fit = _runtime(False, N=total, LO=max(2, round(total * 0.8)), HI=max(3, round(total * 1.2)), **vals)
         d = chat_json(llm, SYSTEM, fill(OUTLINE, RUNTIME=runtime, FIT=fit, PART="", **base), "beats", notify, cancelled)
-        return split_long_speech(llm, d, notify, cancelled)
+        return split_long_speech(llm, d, notify, cancelled, cap=min(clip, SPEECH_CAP))
     head, beats, tries = {}, [], 0
     while len(beats) < total and tries < total:
         if cancelled and cancelled():
@@ -786,11 +794,11 @@ def outline(llm, proj, notify=None, cancelled=None):
             continue
         beats += got[:m]
     head["beats"] = beats
-    return split_long_speech(llm, head, notify, cancelled)
+    return split_long_speech(llm, head, notify, cancelled, cap=min(clip, SPEECH_CAP))
 
 
 SPLIT = """These beats of the film "@TITLE@" have too much speech for ONE video clip (a clip carries at most @CAP@ seconds of
-speech: 2 to 3 short sentences, about 20 words).
+speech: about @WORDS@ words).
 
 For each beat below, replace it with 2 or 3 beats that together cover the same moment and the same lines, so that every new
 beat holds no more than @CAP@ seconds of speech. Change the picture between them: Beat N: the speaker (close-up or
@@ -812,17 +820,17 @@ def _secs(b):
         return 0.0
 
 
-def split_long_speech(llm, d, notify=None, cancelled=None):
+def split_long_speech(llm, d, notify=None, cancelled=None, *, cap=SPEECH_CAP):
     """Ask the writer to split beats whose speech is more than a clip can carry. Keeps the plan if that fails."""
     beats = _beat_list(d.get("beats", []))
-    long_ = [k for k, b in enumerate(beats) if _secs(b) > SPEECH_CAP]
+    long_ = [k for k, b in enumerate(beats) if _secs(b) > cap]
     if not long_:
         return d
     if notify:
         notify(f"Splitting {len(long_)} beat(s) with too much dialogue for one clip...")
     try:
         text = json.dumps([{"index": k + 1, **beats[k]} for k in long_], ensure_ascii=False, indent=1)
-        r = chat_json(llm, SYSTEM, fill(SPLIT, TITLE=d.get("title", ""), CAP=SPEECH_CAP, BEATS=text),
+        r = chat_json(llm, SYSTEM, fill(SPLIT, TITLE=d.get("title", ""), CAP=cap, WORDS=2 * cap, BEATS=text),
                       "replacements", notify, cancelled)
         rep = {}
         for item in r["replacements"]:
@@ -855,16 +863,16 @@ For EACH scene give:
 1. "set": the fixed layout of the place in one sentence, from the camera's main viewpoint: which wall has the door, the window,
    the main furniture, the big objects, and where they are (left, right, back, centre). Only things that never move. Skip this
    (write "") for a place whose SET IS ALREADY DECIDED below.
-2. "blocking": where each person stands at the start of the scene: "side" (left | centre | right of the frame), "depth"
+2. "blocking": where each subject is positioned at the start of the scene: "side" (left | centre | right of the frame), "depth"
    (foreground | midground | background), "facing" (left | right | camera | away) and "pose" (a few words: sitting on the sofa).
 3. For every beat: "shot_size", "angle", "move" (camera movement) and "shot_type", and "changes" ONLY when the story makes someone move (then give that person's new
    side, depth, facing and pose; it stays like that for the rest of the scene).
 
 RULES (the 180-degree rule):
-- Two people who talk face each other: one is on the left of the frame facing right, the other on the right facing left. They
+- Two speakers who talk face each other: one is on the left of the frame facing right, the other on the right facing left. They
   keep those sides in EVERY shot of the scene, also in singles and close-ups. A single of the person on the left shows them on
   the left of the frame looking right. Never flip them.
-- People move only when the story says so (someone stands up, walks to the door). Then use "changes".
+- Subjects move only when the story says so (someone stands up, walks to the door). Then use "changes".
 - Shot sizes (use exactly these words): establishing wide | wide | medium | medium close-up | close-up | over-the-shoulder | insert.
   The first beat of a scene is an establishing wide or wide. Never three beats in a row with the same size. In a conversation
   go wide or medium, then singles or over-the-shoulder for each speaker, and close-up on the emotional peak. Use an insert for
@@ -941,9 +949,17 @@ def beat_seconds(proj, b):
     return int(proj["clip_seconds"])
 
 
+def _writing_limits(proj, beat):
+    """Scale prompt budgets to the individual shot duration."""
+    seconds = beat_seconds(proj, beat)
+    speech = min(seconds, SPEECH_CAP)
+    return {"clip_seconds": seconds, "action_words_max": min(120, 6 * seconds),
+            "speech_seconds_max": speech, "dialogue_words_max": 2 * speech}
+
+
 def _beat_brief(proj, i):
     b = proj["beats"][i]
-    return {"n": i + 1, "title": b["title"], "summary": b["summary"], "link": b.get("link", "new_shot"),
+    return {**_writing_limits(proj, b), "n": i + 1, "title": b["title"], "summary": b["summary"], "link": b.get("link", "new_shot"),
             "characters": b.get("characters", []), "ages": b.get("ages", {}), "location": b.get("location", ""),
             "wardrobe": b.get("wardrobe", ""), "scene_card": b.get("scene_card", {}),
             **({"staging": staging.text(proj, b)} if b.get("blocking") or b.get("shot_size") else {})}
@@ -952,13 +968,11 @@ def _beat_brief(proj, i):
 def write_batch(llm, proj, indexes, notify=None, cancelled=None):
     """Write (and review) the scripts for the given beat indexes. Returns {index: fields}."""
     beats = proj["beats"]
-    clip = int(proj["clip_seconds"])
-    words = max(6, round(min(clip, SPEECH_CAP) * 2))  # a clip carries at most 10 s of speech
     first = indexes[0]
     prev = "\n".join(f"Beat {k + 1}: {beats[k].get('dialogue') or '(silent)'}\n  ends: {beats[k].get('action', '')[-300:]}"
                      for k in range(max(0, first - 2), first)) or "(this is the opening)"
     common = dict(TITLE=proj["title"], LOGLINE=proj["logline"], STYLE=proj["style_bible"], STORY=proj["theme"],
-                  CAST=cast_text(proj), LANG=proj["language"], WORDS=words, CLIP=clip,
+                  CAST=cast_text(proj), LANG=proj["language"],
                   IMGSPEC=IMGSPEC.get(IMAGE_MODEL, IMGSPEC["qwen"]),
                   IMGRULES=img_rules())
     user = fill(WRITE, OUTLINE="\n".join(f"{k + 1}. [{b.get('link')}] {b['title']}: {b['summary']}"
@@ -985,7 +999,7 @@ def write_batch(llm, proj, indexes, notify=None, cancelled=None):
     if llm.get("review", True):
         if notify:
             notify(f"Checking logic and {proj['language']} for scenes {first + 1}-{indexes[-1] + 1}...")
-        packed = [{**_beat_brief(proj, i), **{k: v for k, v in draft[i].items() if k != "n"}} for i in indexes]
+        packed = [{**_beat_brief(proj, i), **draft[i], "n": i + 1, **_writing_limits(proj, beats[i])} for i in indexes]
         try:
             checked = by_number(chat_json(llm, SYSTEM, fill(
                 REVIEW, BEATS=json.dumps(packed, ensure_ascii=False, indent=1), **common),
@@ -1004,9 +1018,9 @@ def write_batch(llm, proj, indexes, notify=None, cancelled=None):
         camera = str(d.get("camera", "")).strip()
         spoken = len(re.sub(r"(?m)^[^:\n]{1,40}:\s*", "", text).split())
         note = str(d.get("note", "") or review_note)
-        if spoken > words * 1.4:
+        if spoken > _writing_limits(proj, beats[i])["dialogue_words_max"]:
             note = (note + " " if note else "") + (
-                f"Dialogue is about {round(spoken / 2)} s: too long for one clip. Split this scene in two.")
+                f"Dialogue is about {round(spoken / 2)} s. Shorten the lines or allow more time.")
         result[i] = {
             "shot": str(d.get("shot", "")), "action": action, "camera": camera, "dialogue": text,
             "sound": str(d.get("sound", "")).strip(),
@@ -1188,7 +1202,8 @@ RESPLIT = """In the film "@TITLE@" one beat has more dialogue than a single vide
 
 ORIGINAL BEAT
 place: @LOCATION@
-people: @PEOPLE@
+Visible subjects: @PEOPLE@
+Reference notes: @CAST@
 wardrobe: @WARDROBE@
 what happens: @ACTION@
 scene card: @CARD@
@@ -1201,7 +1216,7 @@ RULES
 - Change the picture from one beat to the next: the speaker in close-up or medium shot, then the reverse shot of the person who
   listens or answers, and now and then a cutaway to a detail (an object, a hand, a glass, a reaction). Never repeat the same frame.
 - The same place, time of day, light and clothes as the original in every beat. Nobody new appears.
-- "action": 40-90 words, present tense, only what can be seen in about 8 seconds, ending on the moment of the last line. Do not
+- "action": aim for at most @LIMIT@ words, no minimum. Use present tense and only visible action that fits @SECONDS@ seconds. Do not
   write the dialogue in it. "camera": a calm, mostly static shot with a motivated slow move at most.
 - "image_prompt": @IMGSPEC@
 @IMGRULES@
@@ -1213,7 +1228,9 @@ def resplit(llm, proj, beat, chunks, notify=None, cancelled=None):
     """Pictures for the beats a long-dialogue beat is split into. Returns a list of dicts, one per chunk."""
     card = beat.get("scene_card") or {}
     text = "\n".join(f"Beat {i + 1}:\n{c}" for i, c in enumerate(chunks))
-    user = fill(RESPLIT, TITLE=proj.get("title") or proj["name"], K=len(chunks), LOCATION=beat.get("location", ""),
+    limits = _writing_limits(proj, beat)
+    user = fill(RESPLIT, LIMIT=limits["action_words_max"], SECONDS=limits["clip_seconds"],
+                CAST=cast_text(proj), TITLE=proj.get("title") or proj["name"], K=len(chunks), LOCATION=beat.get("location", ""),
                 PEOPLE=", ".join(map(str, beat.get("characters", []))), WARDROBE=beat.get("wardrobe", ""),
                 ACTION=beat.get("action") or beat.get("summary", ""), CARD=json.dumps(card, ensure_ascii=False),
                 SHOT=beat.get("shot", ""), CHUNKS=text, IMGSPEC=IMGSPEC.get(IMAGE_MODEL, IMGSPEC["qwen"]),
