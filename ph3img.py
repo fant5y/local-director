@@ -77,6 +77,10 @@ def brief(proj, beat, names, follows, scene_text, style, who, canvas=""):
                        f"<Picture {p}> remain, while the viewpoint and framing change.")
             continue
         src = f"<Picture {p}>" if p else "<Picture 1>"
+        if c.get("kind") in h3.SUBJECTS:
+            defs.append(f"{t} is {c['name']}, the {who(c)} in {src}{look}.")
+            rel.append(f"{t} retains the {h3.SUBJECTS[c['kind']][1]} from {src}.")
+            continue
         bp = pic.get(c["name"].lower() + " (outfit)")
         defs.append(f"{t} is {c['name']}, the {who(c)} in {src}{look}."
                     + (f" The full outfit of {t} is shown in <Picture {bp}>." if bp else ""))

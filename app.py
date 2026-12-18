@@ -333,7 +333,9 @@ def assign_refs(proj):
             if not cands or any(p["id"] in picked for p in cands):
                 continue
             want = next((v for k, v in ages.items() if h3.same_person(k, cands[0]["name"])), "")
-            if want:
+            if cands[0].get("kind") in h3.SUBJECTS:
+                match = cands
+            elif want:
                 match = [r for r in cands if r.get("age") == want]
                 if not match and want in ("young adult", "adult"):
                     match = [r for r in cands if r.get("age") in ("young adult", "adult")]
@@ -1220,13 +1222,17 @@ def chain_prefix(proj, beat, rnames, follows, film, prompt):
                   "below with new poses and framing. Do not copy or duplicate anyone from Image 1.")
         prefix = f"{lead} {prefix}".strip()
         if any(n and any(x.strip() in people for x in re.split(r',| and ', n)) for n in rnames):
-            prefix += " Use each person's own picture only for that person's face."
+            prefix += " Use each subject's own picture for its distinctive appearance."
     elif not (rnames and film.get("ref_prefix", True)):
         prefix = ""
     if people:
         who = " and ".join(people) if len(people) < 3 else ", ".join(people[:-1]) + " and " + people[-1]
-        count = "One person" if len(people) == 1 else f"Exactly {len(people)} people"
+        count = "One subject" if len(people) == 1 else f"Exactly {len(people)} subjects"
         prefix += f" {count} appear{'s' if len(people) == 1 else ''} in the new image: {who}{', each shown once' if len(people) > 1 else ''}, and nobody else."
+    for index, name in enumerate(rnames or [], 1):
+        if any(r.get("sheet") and r["name"] == name and r["id"] in beat.get("refs", [])
+               for r in proj["refs"]):
+            prefix += f" Image {index} shows {name}. {h3.SHEET_HINT}"
     return f"{prefix.strip()} {prompt}".strip()
 
 
@@ -1453,10 +1459,10 @@ def h3_plan(proj, i):
             )
         if proj.get("refs"):
             raise RuntimeError(
-                'Below Render this clip (MiniMax), click a character or place thumbnail.'
+                'Below Render this clip (MiniMax), click a subject or place thumbnail.'
             )
         raise RuntimeError(
-            'Go to Story → Headshot & scene references and add a photo. '
+            'Go to Story → Subject & scene references and add a photo. '
             'Then return to this scene and click its thumbnail below Render this clip (MiniMax).'
         )
     show = cfg()["minimax"].get("show_frame_to_prompt", True)
@@ -2168,6 +2174,9 @@ def api_still_prompt(pid, bid):
             if r.get("kind") in ("place", "group") or r["id"] not in beat.get("refs", []):
                 continue
             if not (r.get("look") or "").strip():
+                if r.get("kind") in h3.SUBJECTS:
+                    warn.append(f"Describe {r['name']} in Look. Ideogram cannot see the reference image.")
+                    continue
                 warn.append(f"{r['name']} has no Look text in the cast. Ideogram has no photo to copy, so add age, build, "
                             f"hair and face there or {r['name']} will look different in every scene.")
         out["warnings"] = warn
@@ -2253,7 +2262,11 @@ def api_ref_add(pid):
 
 def ref_info(data):
     out = {k: str(data[k]).strip() for k in ("kind", "age", "who", "look", "members") if k in data}
-    if out.get("kind") not in (None, "person", "place", "group") or out.get("age") not in (None, *h3.AGES):
+    if "sheet" in data:
+        out["sheet"] = str(data["sheet"]).lower() == "true"
+    if out.get("kind") in ("place", "group"):
+        out["sheet"] = False
+    if out.get("kind") not in (None, "person", "place", "group", *h3.SUBJECTS) or out.get("age") not in (None, *h3.AGES):
         raise ApiError("unknown reference type or age")
     return out
 
@@ -2270,6 +2283,8 @@ def api_ref_edit(pid, rid):
         if not r:
             raise ApiError("reference not found", 404)
         r.update(info)
+        if r["kind"] in h3.SUBJECTS:
+            r.update(age="adult", who="")
         assign_refs(p)
     update_project(pid, op)
     return jsonify(load_project(pid))

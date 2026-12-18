@@ -33,6 +33,20 @@ def parse_dialogue(text):
     return out
 
 
+SHEET_HINT = ("This is a reference sheet showing multiple views of one subject. "
+              "Show that subject once in the scene. Omit panels, labels and sheet layout.")
+
+# Prompt label and visual traits to preserve for each non-human reference.
+SUBJECTS = {
+    "animal": ("animal", "species, anatomy, coat or surface texture, markings and colours"),
+    "anthro": ("anthropomorphic character", "species traits, proportions, markings, colours and outfit"),
+    "creature": ("fantasy creature", "anatomy, silhouette, textures and markings"),
+    "robot": ("robot or AI", "design, components, materials and light patterns"),
+    "object": ("prop", "shape, materials, colours and distinctive details"),
+    "vehicle": ("vehicle", "body shape, proportions, paint and mechanical details"),
+    "other": ("subject", "form, proportions, colours and distinctive details"),
+}
+
 AGES = ("child", "teen", "young adult", "adult", "older")
 MINOR_AGES = {"child", "teen"}
 CHILD_WORDS = re.compile(r"\b(child|children|childhood|kids?|baby|toddler|infant|minor|teen|teens|teenager|teenage|"
@@ -77,18 +91,22 @@ def group_label(r):
 
 def expand_ref(r):
     """A group photo becomes one person per member, all pointing at the same picture."""
+    if r.get("sheet") and r.get("kind") not in ("place", "group"):
+        look = (r.get("look") or "").strip()
+        return [{**r, "look": f"{look}. {SHEET_HINT}" if look else SHEET_HINT}]
     if r.get("kind") != "group":
         return [r]
     mem = split_members(r.get("members"))
     if not mem:
-        return [{**r, "kind": "person"}]
+        return [{**r, "kind": "other", "who": "group"}]
     n = len(mem)
     where = {2: ["on the left", "on the right"], 3: ["on the left", "in the middle", "on the right"]}.get(n)
     out = []
     for i, (name, who) in enumerate(mem):
         pos = where[i] if where else f"number {i + 1} from the left"
-        look = f"the person {pos} in the group photo" + (f", {r['look'].strip().rstrip('.')}" if r.get("look", "").strip() else "")
-        out.append({**r, "kind": "person", "name": name, "who": who or r.get("who", ""), "look": look,
+        look = f"the subject {pos} in the group photo" + (f", {r['look'].strip().rstrip('.')}" if r.get("look", "").strip() else "")
+        kind = "person" if who in ("man", "woman", "boy", "girl", "person", "male", "female") else "other"
+        out.append({**r, "kind": kind, "name": name, "who": who, "look": look,
                     "pic_key": group_label(r)})
     return out
 
@@ -160,6 +178,8 @@ def has_child(beat, members, prompt=""):
 
 
 def _who(c):
+    if c.get("kind") in SUBJECTS:
+        return (c.get("who") if c.get("pic_key") else None) or SUBJECTS[c["kind"]][0]
     who = (c.get("who") or "person").strip()
     age = c.get("age", "adult")
     if not c.get("who"):
@@ -206,6 +226,11 @@ def compose_prompt(proj, beat, members, continued, frame_picture):
             defs.append(f"<Subject {i + 1}> is the {c['name']} environment in <Picture {pic}>{look}.")
             keep.append(f"<Subject {i + 1}> (appears in [Shot 1]): partially_preserved - the architecture, furnishings, "
                         f"materials and colours from <Picture {pic}> are retained; the camera angle may differ.")
+        elif c.get("kind") in SUBJECTS:
+            traits = SUBJECTS[c["kind"]][1]
+            defs.append(f"<Subject {i + 1}> is {c['name']}, the {_who(c)} in <Picture {pic}>{look}.")
+            keep.append(f"<Subject {i + 1}> (appears in [Shot 1]): fully_preserved - "
+                        f"the {traits} from <Picture {pic}> are retained exactly.")
         else:
             body = files.index(c["body_file"]) + 1 if c.get("body_file") else 0
             defs.append(f"<Subject {i + 1}> is {c['name']}, the {_who(c)} in <Picture {pic}>{look}."

@@ -6,6 +6,7 @@ import time
 
 import requests
 
+import h3
 import ideogram
 import staging
 
@@ -313,7 +314,7 @@ skin texture unless a scene truly needs one. Never put camera moves or "cinemati
 @FIT@
 
 Ages: the story may show a person at different ages (childhood, youth, later). For every beat give "ages" for each
-visible lead, using exactly one of: child, teen, young adult, adult, older. A change of age is always a "new_shot".
+visible human lead only, using exactly one of: child, teen, young adult, adult, older. A change of age is always a "new_shot".
 Any beat with a child or teen must be strictly age-appropriate: no romantic, sexual or body-focused content.
 
 "link" rules:
@@ -473,7 +474,7 @@ Write it as a JSON OBJECT, not as text, in exactly this shape:
   }
 }
 - This model has no reference photos and does not know names. NEVER write a character's name inside the JSON.
-  Give each visible person their own "obj" element and describe them fully: age and gender, build, face shape, skin
+  Describe non-human subjects by form, colours, texture and distinctive features. Give each visible person their own "obj" element and describe them fully: age and gender, build, face shape, skin
   tone, hair, facial hair, clothes (from the beat's wardrobe), pose, hands, facing direction, expression and where the
   eyes look. Copy the cast "look" notes word for word every time that person appears, so they look the same in every scene.
 - 3 to 7 elements, the most important first: the people, then the objects that matter. Keep each "desc" under 45 words.
@@ -491,7 +492,13 @@ def cast_text(proj):
     people, places = [], []
     for r in proj.get("refs", []):
         if r.get("kind") == "group":
-            continue  # a group photo only helps the picture models, the writer knows each person already
+            members = r.get("members") or r["name"]
+            people.append(f"- Group reference, left to right: {members}")
+            continue
+        if r.get("kind") in h3.SUBJECTS:
+            label = h3.SUBJECTS[r["kind"]][0]
+            people.append(f"- {r['name']} ({label}): {r.get('look') or 'match the reference'}")
+            continue
         if r.get("kind") == "place":
             places.append(r["name"])
         else:
@@ -501,6 +508,9 @@ def cast_text(proj):
                           + (f". Has full-length photos for outfit {', '.join(outs)}: the picture models copy the clothes "
                              f"from them, so never invent different clothes or leave out a garment" if outs else ""))
     out = "\n".join(people) or "(no photos given - take the names from the story)"
+    if any(r.get("kind") in h3.SUBJECTS for r in proj.get("refs", [])):
+        out += ("\nUse exact reference names in characters for visible named subjects, including props and vehicles. "
+                "Respect their form and anatomy. Only give them human traits or speech when the story calls for it.")
     if places:
         out += "\nPLACES with a reference photo (use these exact names as the location when it fits): " + ", ".join(places)
     return out
@@ -556,7 +566,7 @@ def people_names(proj):
     """The leads that have a photo in the cast, once each."""
     out, seen = [], set()
     for r in proj.get("refs", []):
-        if r.get("kind") in ("place", "group"):
+        if r.get("kind") not in ("person", "anthro"):
             continue
         key = re.sub(r"\(.*?\)", "", r["name"]).strip().lower()
         if key and key not in seen:
@@ -635,9 +645,9 @@ def costume_plan(llm, proj, notify=None, cancelled=None):
     people = people_names(proj)
     if not people:
         return {}
-    ppl = "\n".join(f"- {r['name']} ({r.get('who') or 'character'}), age in photo: {r.get('age') or 'adult'}"
+    ppl = "\n".join(f"- {r['name']} ({h3._who(r)})"
                     + (f"; look: {r['look']}" if r.get("look") else "")
-                    for r in proj["refs"] if r.get("kind") not in ("place", "group"))
+                    for r in proj["refs"] if r.get("kind") in ("person", "anthro"))
     user = fill(COSTUME, TITLE=proj.get("title") or proj.get("name", ""), STORY=proj["theme"], NOTES=proj.get("notes") or "none",
                 STYLE=(proj.get("style_pref") or proj.get("style_bible") or "").strip() or "you choose what suits the story",
                 PEOPLE=ppl)
@@ -890,7 +900,7 @@ def staging_plan(llm, proj, scene_numbers, notify=None, cancelled=None):
             lines.append(f"  beat {i + 1}: {beats[i].get('title', '')}: {beats[i].get('summary', '')[:220]}"
                          f" (visible: {', '.join(map(staging.shown, beats[i].get('characters', []))) or 'nobody'})")
         blocks.append("\n".join(lines))
-    people = "; ".join(f"{r['name']}" + (f" ({r['look']})" if r.get("look") else "")
+    people = "; ".join(f"{r['name']} ({h3._who(r)})" + (f" ({r['look']})" if r.get("look") else "")
                        for r in proj["refs"] if r.get("kind") not in ("place", "group")) or "see the beats"
     user = fill(STAGING, TITLE=proj.get("title") or proj["name"], STYLE=proj.get("style_bible") or proj.get("style_pref") or "natural",
                 PEOPLE=people, SCENES="\n\n".join(blocks))

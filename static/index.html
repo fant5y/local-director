@@ -215,7 +215,7 @@ a.b{display:inline-block;text-decoration:none;color:var(--text);border:1px solid
 .addbody{cursor:pointer;margin:0;display:inline-block;text-align:center;white-space:nowrap;flex:none}
 .bodies .row2{display:flex;gap:6px;align-items:center}.bodies .row2 select{flex:1;min-width:0}
 .stillbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:12px 0 6px}.stillbar b{margin-right:4px;font:600 13px Sora,sans-serif}
-</style>
+[hidden]{display:none!important}</style>
 </head>
 <body>
 <header>
@@ -365,7 +365,7 @@ function renderStory(){
   $('#f_dur').onchange=save;
   wireRefs();
   $('#planBtn').onclick=guard(async()=>{
-    if(!P().refs.length&&!confirm('No headshots added yet, so the writer will not know your characters. Continue anyway?'))return;
+    if(!P().refs.length&&!confirm('No references added yet, so the writer will not know your characters. Continue anyway?'))return;
     if(p.beats.length&&!confirm('This replaces the current scenes and prompts (generated images stay on disk). Continue?'))return;
     await save();await api(`/api/projects/${p.id}/plan`,'POST');pollJobs();toast2('Planning started — watch the progress bar at the bottom.');
   });
@@ -377,7 +377,10 @@ function renderStory(){
 }
 const AGES=['child','teen','young adult','adult','older'];
 const opts=(list,v)=>list.map(([k,t])=>`<option value="${k}" ${v===k?'selected':''}>${t}</option>`).join('');
-const KINDS=[['person','Person'],['group','Group photo (several people)'],['place','Place']],AGEOPTS=AGES.map(a=>[a,a]),WHO=[['','—'],['woman','female'],['man','male']];
+const KINDS=[['person','Person'],['group','Group'],['animal','Animal'],
+  ['anthro','Anthropomorphic character'],['creature','Creature / fantasy being'],
+  ['robot','Robot / AI'],['object','Object / prop'],['vehicle','Vehicle'],
+  ['place','Place / environment'],['other','Other']],AGEOPTS=AGES.map(a=>[a,a]),WHO=[['','—'],['woman','female'],['man','male']];
 function bodiesBox(r){
   const letters=Object.keys((P().costumes||{})[Object.keys(P().costumes||{}).find(n=>n.toLowerCase()===r.name.toLowerCase())]||{});
   const L=letters.length?letters:['A','B','C','D'];
@@ -390,35 +393,44 @@ const addBody=guard(async(rid,inp)=>{const f=inp.files[0];if(!f)return;const fd=
 const delBody=guard(async(rid,fn)=>{S.project=await api(`/api/projects/${P().id}/refs/${rid}/body/${fn}`,'DELETE');renderStory()});
 function refsCard(){
   const p=P();
-  return `<div class="card" data-acc="cast"><h2>Headshot &amp; scene references <small>add every character (one photo per age) and place, then click which ones go into each scene</small></h2>
+  return `<div class="card" data-acc="cast"><h2>Subject &amp; scene references <small>add characters, objects and places, then click which ones go into each scene</small></h2>
   <div class="lib">${p.refs.map(r=>`<div class="libitem"><img src="${media('refs',r.file)}"><button class="x" onclick="delRef('${r.id}')">×</button>
     <input data-r="${r.id}" data-k="name" value="${esc(r.name)}">
     <select data-r="${r.id}" data-k="kind">${opts(KINDS,r.kind)}</select>
-    ${r.kind==='place'?'':`<div class="row2"><select data-r="${r.id}" data-k="age" title="Age in this photo">${opts(AGEOPTS,r.age)}</select><select data-r="${r.id}" data-k="who" title="Female / male">${opts(WHO,r.who||'')}</select></div>`}
-    ${r.kind==='group'?`<input data-r="${r.id}" data-k="members" value="${esc(r.members||'')}" placeholder="names left to right: Ishaan (man), Ria (woman), Kabir (man)" title="Who is in this photo, from left to right">`:''}
-    <input data-r="${r.id}" data-k="look" value="${esc(r.look)}" placeholder="short look (optional)">
+    ${['group','place'].includes(r.kind)?'':`<label class="check"><input type="checkbox" data-r="${r.id}" data-k="sheet" ${r.sheet?'checked':''}> Reference sheet</label>`}
+    ${r.kind!=='person'?'':`<div class="row2"><select data-r="${r.id}" data-k="age" title="Age in this photo">${opts(AGEOPTS,r.age)}</select><select data-r="${r.id}" data-k="who" title="Female / male">${opts(WHO,r.who||'')}</select></div>`}
+    ${r.kind==='group'?`<input data-r="${r.id}" data-k="members" value="${esc(r.members||'')}" placeholder="names left to right: Maya (woman), Pip (fox), Bolt (robot)" title="Who is in this photo, from left to right">`:''}
+    <input data-r="${r.id}" data-k="look" value="${esc(r.look)}" placeholder="appearance, species or materials (optional)">
     ${r.kind==='person'?bodiesBox(r):''}</div>`).join('')||'<span class="mute">Nothing added yet.</span>'}</div>
   <div class="row" style="margin-top:12px;align-items:end">
     <div><label>Name (same spelling as your story)</label><input id="r_name" placeholder="e.g. Maya Malhotra"></div>
     <div><label>Type</label><select id="r_kind">${opts(KINDS,'person')}</select></div>
-    <div id="r_mwrap" style="display:none"><label>People in the group photo, left to right</label><input id="r_members" placeholder="Ishaan (man), Ria (woman), Kabir (man)"></div>
+    <div id="r_mwrap" hidden><label>Subjects in the group, left to right</label><input id="r_members" placeholder="Maya (woman), Pip (fox), Bolt (robot)"></div>
     <div><label>Age in photo</label><select id="r_age">${opts(AGEOPTS,'adult')}</select></div>
     <div><label>Female / male</label><select id="r_who">${opts(WHO,'')}</select></div>
+    <label class="check" id="r_sheet_wrap"><input type="checkbox" id="r_sheet"> Reference sheet (one subject, multiple views)</label>
     <div><label>Image</label><input id="r_file" type="file" accept="image/*"></div>
     <div style="flex:0"><button class="b" onclick="addRef()">Add</button></div></div>
-  <div class="hint">For a childhood photo, use the same name again and choose age “child”. <b>Group photo:</b> one picture with several people. List them left to right; scenes where all of them appear then use only that one picture.</div></div>`;
+  <div class="hint">For a childhood photo, use the same name again and choose age “child”. <b>Group photo:</b> one picture with several subjects. List them left to right; scenes where all of them appear then use only that one picture.</div></div>`;
 }
 function wireRefs(){
-  const rk=$('#r_kind');if(rk){const sh=()=>{$('#r_mwrap').style.display=rk.value==='group'?'':'none'};rk.onchange=sh;sh()}
+  const rk=$('#r_kind');if(rk){const sh=()=>{
+    $('#r_sheet_wrap').hidden=['group','place'].includes(rk.value);
+    $('#r_mwrap').hidden=rk.value!=='group';
+    for(const id of ['#r_age','#r_who']){
+      $(id).disabled=rk.value!=='person';
+      $(id).parentElement.hidden=$(id).disabled;
+    }
+  };rk.onchange=sh;sh()}
   document.querySelectorAll('[data-r]').forEach(el=>el.onchange=guard(async()=>{
-    S.project=await api(`/api/projects/${P().id}/refs/${el.dataset.r}`,'PATCH',{[el.dataset.k]:el.value});
+    S.project=await api(`/api/projects/${P().id}/refs/${el.dataset.r}`,'PATCH',{[el.dataset.k]:el.type==='checkbox'?el.checked:el.value});
     if(el.dataset.k==='kind')renderStory();
   }));
 }
 function selRefs(b){return P().refs.filter(r=>b.refs.includes(r.id)&&r.kind!=='place')}
 function ageJump(a,b){const g=x=>x==='young adult'?'adult':x;return selRefs(b).some(r=>selRefs(a).some(q=>q.name.toLowerCase()===r.name.toLowerCase()&&g(q.age)!==g(r.age)))}
 function toast2(m){const t=$('#toast');t.style.background='#10261c';t.style.borderColor='#235a43';t.style.color='#cdf5e1';t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>{t.style.display='none';t.style=''},4000)}
-const addRef=guard(async()=>{const fd=new FormData();for(const k of ['name','kind','age','who','members'])fd.append(k,$('#r_'+k).value);const f=$('#r_file').files[0];if(f)fd.append('file',f);S.project=await api(`/api/projects/${P().id}/refs`,'POST',fd);renderStory()});
+const addRef=guard(async()=>{const fd=new FormData();for(const k of ['name','kind','age','who','members'])if(!$('#r_'+k).disabled)fd.append(k,$('#r_'+k).value);fd.append('sheet',!$('#r_sheet_wrap').hidden&&$('#r_sheet').checked);const f=$('#r_file').files[0];if(f)fd.append('file',f);S.project=await api(`/api/projects/${P().id}/refs`,'POST',fd);renderStory()});
 const delRef=guard(async id=>{if(!confirm('Remove this reference?'))return;S.project=await api(`/api/projects/${P().id}/refs/${id}`,'DELETE');renderStory()});
 
 /* ---------- STORYBOARD ---------- */
@@ -552,7 +564,7 @@ function drawFields(){
 const loadPrompt=guard(async()=>{const id=S.open;if(!id)return;const r=await api(`/api/projects/${P().id}/beats/${id}/h3-prompt`);if(S.open===id&&$('#dPrompt')){$('#dPrompt').textContent=r.prompt||r.problem;const w=r.problem||r.warning;$('#dWarn').innerHTML=w?`<div class="warn">${esc(w)}</div>`:''}});
 function drawRefs(){
   const b=curBeat();if(!b||!$('#dRefs'))return;
-  $('#dRefs').innerHTML=P().refs.map(r=>`<div class="chip ${b.refs.includes(r.id)?'on':''}" onclick="toggleRef('${r.id}')"><img src="${media('refs',r.file)}">${esc(r.name)}${r.kind!=='place'&&r.age!=='adult'?` <small>(${esc(r.age)})</small>`:''}</div>`).join('')||'<span class="mute">Add references on the Story tab.</span>';
+  $('#dRefs').innerHTML=P().refs.map(r=>`<div class="chip ${b.refs.includes(r.id)?'on':''}" onclick="toggleRef('${r.id}')"><img src="${media('refs',r.file)}">${esc(r.name)}${r.kind==='person'&&r.age!=='adult'?` <small>(${esc(r.age)})</small>`:''}</div>`).join('')||'<span class="mute">Add references on the Story tab.</span>';
 }
 const toggleRef=guard(async rid=>{const b=curBeat(),r=P().refs.find(x=>x.id===rid);let refs;
   if(b.refs.includes(rid))refs=b.refs.filter(x=>x!==rid);
@@ -624,7 +636,7 @@ function accSum(key){
   const p=P();if(!p)return '';
   const n=o=>Object.keys(o||{}).length;
   if(key==='story'){const w=(p.theme||'').trim().split(/\s+/).filter(Boolean).length;return w?`${w} words · ${p.beats.length?p.beats.length+' scenes planned':'not planned yet'}`:'write your story here'}
-  if(key==='cast'){const names=[...new Set(p.refs.map(r=>r.name))];return p.refs.length?`${p.refs.length} photos: ${names.slice(0,5).join(', ')}${names.length>5?'…':''}`:'none yet. Add your characters and places'}
+  if(key==='cast'){const names=[...new Set(p.refs.map(r=>r.name))];return p.refs.length?`${p.refs.length} photos: ${names.slice(0,5).join(', ')}${names.length>5?'…':''}`:'none yet. add subjects and places'}
   if(key==='costumes')return n(p.costumes)?`${n(p.costumes)} characters`:'not decided yet';
   if(key==='sets')return n(p.sets)?`${n(p.sets)} place${n(p.sets)>1?'s':''}`:(p.beats.some(b=>b.shot_size)?'':'not planned yet');
   if(key==='bible')return p.logline||'';
