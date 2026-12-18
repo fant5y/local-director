@@ -227,6 +227,23 @@ button.b.frameActive{background:#102e42;color:#95dcff;border-color:#4091b8}
 .reviewControl input{accent-color:#147451}
 button.b:is(.needsApproval,.isApproved,.bulkApproval,.nextAction,.frameActive):hover,.reviewControl:hover{filter:brightness(1.12);border-color:currentColor}
 .reviewActions button:focus-visible,.reviewControl:focus-within{outline:2px solid white;outline-offset:3px}
+.refForm{display:grid;gap:12px;margin-top:16px;container-type:inline-size}
+.refForm label,.refMeta label{margin:0;min-width:0}
+.refForm :is(input,select):not([type=checkbox]){margin-top:5px;font-size:14px;color:var(--text);min-width:0}
+.refPair,.refMeta,.refUpload,.refOutfit{display:grid;gap:10px;align-items:end;grid-template-columns:repeat(2,minmax(0,1fr))}
+.refUpload{grid-template-columns:minmax(0,1fr) auto}
+.refOutfit{grid-template-columns:110px minmax(0,1fr)}
+.refForm input[type=file]{padding:6px;max-width:100%}
+.refForm .check{cursor:pointer;flex-wrap:wrap}
+.refForm .check input{flex:none}
+.refForm .hint{margin:0}
+.refForm button.b{min-height:40px}
+.lib{grid-template-columns:repeat(auto-fill,minmax(min(100%,235px),1fr))}
+.libitem,.refMeta select{min-width:0}
+.libitem>img{object-fit:contain;object-position:center;background:#090c12}
+.refMeta{gap:6px}
+.refMeta select{display:block;color:var(--text);margin-top:3px}
+@container (max-width:465px){.refPair,.refUpload,.refOutfit{grid-template-columns:minmax(0,1fr)}}
 [hidden]{display:none!important}</style>
 </head>
 <body>
@@ -393,7 +410,16 @@ const KINDS=[['person','Person'],['group','Group'],['animal','Animal'],
   ['anthro','Anthropomorphic character'],['creature','Creature / fantasy being'],
   ['robot','Robot / AI'],['object','Object / prop'],['vehicle','Vehicle'],
   ['place','Place / environment'],['other','Other']],AGEOPTS=AGES.map(a=>[a,a]),WHO=[['','—'],['woman','female'],['man','male']];
-const canWear=r=>['person','anthro','animal','creature','robot','other'].includes(r.kind);
+const isCharacter=kind=>kind!=='place'&&kind!=='group';
+const canWear=r=>isCharacter(r.kind);
+function referenceMeta(r){
+  const field=(key,label,options,value)=>{
+    const attrs=r ? `data-r="${r.id}" data-k="${key}"` : `id="r_${key}"`;
+    return `<label>${label}<select ${attrs}>${opts(options,value)}</select></label>`;
+  };
+  return `<div class="refMeta">${field('age','Age in image',AGEOPTS,r?.age||'adult')}
+    ${field('who','Gender',WHO,r?.who||'')}</div>`;
+}
 function sceneOutfits(b){
   const key=n=>n.replace(/\(.*?\)/g,'').trim().toLowerCase();
   const names=new Set((b.characters||[]).map(key));
@@ -426,30 +452,40 @@ function refsCard(){
   <div class="lib">${p.refs.map(r=>`<div class="libitem"><img src="${media('refs',r.file)}"><button class="x" onclick="delRef('${r.id}')">×</button>
     <input data-r="${r.id}" data-k="name" value="${esc(r.name)}">
     <select data-r="${r.id}" data-k="kind">${opts(KINDS,r.kind)}</select>
-    ${['group','place'].includes(r.kind)?'':`<label class="check"><input type="checkbox" data-r="${r.id}" data-k="sheet" ${r.sheet?'checked':''}> Reference sheet</label>`}
-    ${r.kind!=='person'?'':`<div class="row2"><select data-r="${r.id}" data-k="age" title="Age in this photo">${opts(AGEOPTS,r.age)}</select><select data-r="${r.id}" data-k="who" title="Female / male">${opts(WHO,r.who||'')}</select></div>`}
+    ${!isCharacter(r.kind)?'':`<label class="check"><input type="checkbox" data-r="${r.id}" data-k="sheet" ${r.sheet?'checked':''}> Reference sheet</label>`}
+    ${isCharacter(r.kind)?referenceMeta(r):''}
     ${r.kind==='group'?`<input data-r="${r.id}" data-k="members" value="${esc(r.members||'')}" placeholder="names left to right: Maya (woman), Pip (fox), Bolt (robot)" title="Who is in this photo, from left to right">`:''}
     <input data-r="${r.id}" data-k="look" value="${esc(r.look)}" placeholder="appearance, species or materials (optional)">
     ${canWear(r)?bodiesBox(r):''}</div>`).join('')||'<span class="mute">Nothing added yet.</span>'}</div>
-  <div class="row" style="margin-top:12px;align-items:end">
-    <div><label>Name (same spelling as your story)</label><input id="r_name" placeholder="e.g. Maya Malhotra"></div>
-    <div><label>Type</label><select id="r_kind">${opts(KINDS,'person')}</select></div>
+  <div class="refForm">
+    <div class="refPair">
+    <div><label for="r_name">Name as written in the story</label><input id="r_name" placeholder="e.g. Maya Malhotra"></div>
+    <div><label for="r_kind">Type</label><select id="r_kind">${opts(KINDS,'person')}</select></div>
+    </div>
     <div id="r_mwrap" hidden><label>Subjects in the group, left to right</label><input id="r_members" placeholder="Maya (woman), Pip (fox), Bolt (robot)"></div>
-    <div><label>Age in photo</label><select id="r_age">${opts(AGEOPTS,'adult')}</select></div>
-    <div><label>Female / male</label><select id="r_who">${opts(WHO,'')}</select></div>
+    ${referenceMeta()}
+    <label>Appearance (optional)<input id="r_look" placeholder="Distinctive features, colours or materials"></label>
     <label class="check" id="r_sheet_wrap"><input type="checkbox" id="r_sheet"> Reference sheet (one subject, multiple views)</label>
-    <div><label>Image</label><input id="r_file" type="file" accept="image/*"></div>
-    <div style="flex:0"><button class="b" onclick="addRef()">Add</button></div></div>
-  <div class="hint">For a childhood photo, use the same name again and choose age “child”. <b>Group photo:</b> one picture with several subjects. List them left to right; scenes where all of them appear then use only that one picture.</div></div>`;
+    <div class="refOutfit" id="r_outfit_wrap">
+      <label>Outfit<select id="r_outfit"><option>A</option><option>B</option><option>C</option><option>D</option><option value="">Any</option></select></label>
+      <label>Full-length outfit photo (optional)<input id="r_outfit_file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+    </div>
+    <div class="refUpload">
+      <label>Reference image<input id="r_file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <button class="b p" onclick="addRef()">Add reference</button>
+    </div>
+    <div class="hint" id="r_help"></div>
+  </div></div>`;
 }
 function wireRefs(){
   const rk=$('#r_kind');if(rk){const sh=()=>{
-    $('#r_sheet_wrap').hidden=['group','place'].includes(rk.value);
-    $('#r_mwrap').hidden=rk.value!=='group';
-    for(const id of ['#r_age','#r_who']){
-      $(id).disabled=rk.value!=='person';
-      $(id).parentElement.hidden=$(id).disabled;
-    }
+    const character=isCharacter(rk.value);
+    $('#r_sheet_wrap').hidden=$('#r_outfit_wrap').hidden=$('#r_age').closest('.refMeta').hidden=!character;
+    $('#r_mwrap').hidden=$('#r_members').disabled=rk.value!=='group';
+    $('#r_age').disabled=$('#r_who').disabled=!character;
+    $('#r_help').textContent=character
+      ? 'For another age, add a reference with the same name. You can add more outfit photos on the saved card.'
+      : rk.value==='group'?'List subjects in the order they appear from left to right.':'Use the location name from the story.';
   };rk.onchange=sh;sh()}
   document.querySelectorAll('[data-r]').forEach(el=>el.onchange=guard(async()=>{
     S.project=await api(`/api/projects/${P().id}/refs/${el.dataset.r}`,'PATCH',{[el.dataset.k]:el.type==='checkbox'?el.checked:el.value});
@@ -459,7 +495,12 @@ function wireRefs(){
 function selRefs(b){return P().refs.filter(r=>b.refs.includes(r.id)&&r.kind!=='place')}
 function ageJump(a,b){const g=x=>x==='young adult'?'adult':x;return selRefs(b).some(r=>selRefs(a).some(q=>q.name.toLowerCase()===r.name.toLowerCase()&&g(q.age)!==g(r.age)))}
 function toast2(m){const t=$('#toast');t.style.background='#10261c';t.style.borderColor='#235a43';t.style.color='#cdf5e1';t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>{t.style.display='none';t.style=''},4000)}
-const addRef=guard(async()=>{const fd=new FormData();for(const k of ['name','kind','age','who','members'])if(!$('#r_'+k).disabled)fd.append(k,$('#r_'+k).value);fd.append('sheet',!$('#r_sheet_wrap').hidden&&$('#r_sheet').checked);const f=$('#r_file').files[0];if(f)fd.append('file',f);S.project=await api(`/api/projects/${P().id}/refs`,'POST',fd);renderStory()});
+const addRef=guard(async()=>{const fd=new FormData();for(const k of ['name','kind','age','who','members','look'])if(!$('#r_'+k).disabled)fd.append(k,$('#r_'+k).value);fd.append('sheet',!$('#r_sheet_wrap').hidden&&$('#r_sheet').checked);const outfit=$('#r_outfit_file').files[0];
+  if(outfit&&isCharacter($('#r_kind').value)){
+    fd.append('outfit_file',outfit);
+    fd.append('outfit',$('#r_outfit').value);
+  }
+  const f=$('#r_file').files[0];if(f)fd.append('file',f);S.project=await api(`/api/projects/${P().id}/refs`,'POST',fd);renderStory()});
 const delRef=guard(async id=>{if(!confirm('Remove this reference?'))return;S.project=await api(`/api/projects/${P().id}/refs/${id}`,'DELETE');renderStory()});
 
 /* ---------- STORYBOARD ---------- */
@@ -593,7 +634,7 @@ function drawFields(){
 const loadPrompt=guard(async()=>{const id=S.open;if(!id)return;const r=await api(`/api/projects/${P().id}/beats/${id}/h3-prompt`);if(S.open===id&&$('#dPrompt')){$('#dPrompt').textContent=r.prompt||r.problem;const w=r.problem||r.warning;$('#dWarn').innerHTML=w?`<div class="warn">${esc(w)}</div>`:''}});
 function drawRefs(){
   const b=curBeat();if(!b||!$('#dRefs'))return;
-  $('#dRefs').innerHTML=P().refs.map(r=>`<div class="chip ${b.refs.includes(r.id)?'on':''}" onclick="toggleRef('${r.id}')"><img src="${media('refs',r.file)}">${esc(r.name)}${r.kind==='person'&&r.age!=='adult'?` <small>(${esc(r.age)})</small>`:''}</div>`).join('')||'<span class="mute">Add references on the Story tab.</span>';
+  $('#dRefs').innerHTML=P().refs.map(r=>`<div class="chip ${b.refs.includes(r.id)?'on':''}" onclick="toggleRef('${r.id}')"><img src="${media('refs',r.file)}">${esc(r.name)}${isCharacter(r.kind)&&r.age!=='adult'?` <small>(${esc(r.age)})</small>`:''}</div>`).join('')||'<span class="mute">Add references on the Story tab.</span>';
 }
 const toggleRef=guard(async rid=>{const b=curBeat(),r=P().refs.find(x=>x.id===rid);let refs;
   if(b.refs.includes(rid))refs=b.refs.filter(x=>x!==rid);

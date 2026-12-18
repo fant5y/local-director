@@ -314,8 +314,8 @@ mostly static camera work: subjects and setting in focus at natural size; no ext
 skin texture unless a scene truly needs one. Never put camera moves or "cinematic / epic / stunning" words in the style.
 @FIT@
 
-Ages: the story may show a person at different ages (childhood, youth, later). For every beat give "ages" for each
-visible human lead only, using exactly one of: child, teen, young adult, adult, older. A change of age is always a "new_shot".
+Ages: the story may show a character at different ages (childhood, youth, later). For every beat give "ages" for each
+visible lead with a known age, including non-human characters, using exactly one of: child, teen, young adult, adult, older. A change of age is always a "new_shot".
 Any beat with a child or teen must be strictly age-appropriate: no romantic, sexual or body-focused content.
 
 "link" rules:
@@ -335,7 +335,7 @@ Return JSON:
    "speech_seconds": "your estimate of how many seconds the spoken lines in this beat take, as a number (0 if silent)",
    "link": "new_shot or continue",
    "characters": ["cast names visible in this beat"],
-   "ages": {"human name only": "child | teen | young adult | adult | older"},
+   "ages": {"character name": "child | teen | young adult | adult | older"},
    "location": "short location name with time of day",
    "outfits": {"cast name": "outfit letter from the COSTUME LIST, only for characters in that list (otherwise empty object)"},
    "wardrobe": "English: clothes for subjects who wear them, empty if none. With a COSTUME LIST leave this empty; otherwise keep it identical across beats until the story changes it",
@@ -499,8 +499,8 @@ def cast_text(proj):
             people.append(f"- Group reference, left to right: {members}")
             continue
         if r.get("kind") in h3.SUBJECTS:
-            label = h3.SUBJECTS[r["kind"]][0]
-            if r["kind"] in h3.OUTFIT_KINDS and r.get("bodies"):
+            label = h3._who(r)
+            if r.get("bodies"):
                 letters = sorted({b.get("outfit") or "any" for b in r["bodies"]})
                 label += f", outfit photos: {', '.join(letters)}. Keep the referenced clothes"
             people.append(f"- {r['name']} ({label}): {r.get('look') or 'use story details'}")
@@ -552,10 +552,10 @@ VISUAL STYLE: @STYLE@
 LEADS (use exactly these names):
 @PEOPLE@
 
-For each lead give 1 to 3 outfits, lettered A, B, C. Outfit A is what they wear from the start. Add a second outfit ONLY when the
+For each lead that wears clothing or has an outfit reference, give 1 to 3 outfits, lettered A, B, C. Outfit A is what they wear from the start. Add a second outfit ONLY when the
 story gives a reason: a time jump, a different day, a ceremony, work versus home, being out in the rain, a change the story names.
-People wear the same clothes for the whole of one day. Write each outfit as plain English a picture model can draw: garment,
-colour, fabric, one or two details, and the hair if it is styled. Fit the era, place and the person's age and means.
+Leave uncostumed subjects unchanged. Keep outfits consistent throughout the day. Write each outfit as plain English a picture model can draw: garment,
+colour, fabric, one or two details, and any styling appropriate to this subject. Fit the era, place, age and design.
 Return JSON: {"costumes": {"Name": {"A": "outfit", "B": "outfit"}}, "note": "one short sentence"}"""
 
 ASSIGN = """Film "@TITLE@". Below are the beats in order and the COSTUME LIST. For every beat say which outfit each visible character wears.
@@ -576,7 +576,7 @@ def people_names(proj):
     """The leads that have a photo in the cast, once each."""
     out, seen = [], set()
     for r in proj.get("refs", []):
-        if r.get("kind") not in ("person", "anthro"):
+        if r.get("kind") not in h3.CHARACTER_KINDS:
             continue
         key = re.sub(r"\(.*?\)", "", r["name"]).strip().lower()
         if key and key not in seen:
@@ -643,7 +643,7 @@ def outfit_options(proj):
     options = {name: dict(items) for name, items in (proj.get("costumes") or {}).items()}
     names = {base_name(n): n for n in options}
     for ref in proj.get("refs", []):
-        if ref.get("kind") not in h3.OUTFIT_KINDS:
+        if ref.get("kind") not in h3.CHARACTER_KINDS:
             continue
         name = names.setdefault(base_name(ref["name"]), ref["name"])
         for photo in ref.get("bodies") or []:
@@ -670,8 +670,10 @@ def costume_plan(llm, proj, notify=None, cancelled=None):
     if not people:
         return {}
     ppl = "\n".join(f"- {r['name']} ({h3._who(r)})"
+                    + (f"; outfit references: {', '.join(b.get('outfit') or 'any' for b in r['bodies'])}"
+                       if r.get("bodies") else "")
                     + (f"; look: {r['look']}" if r.get("look") else "")
-                    for r in proj["refs"] if r.get("kind") in ("person", "anthro"))
+                    for r in proj["refs"] if r.get("kind") in h3.CHARACTER_KINDS)
     user = fill(COSTUME, TITLE=proj.get("title") or proj.get("name", ""), STORY=proj["theme"], NOTES=proj.get("notes") or "none",
                 STYLE=(proj.get("style_pref") or proj.get("style_bible") or "").strip() or "you choose what suits the story",
                 PEOPLE=ppl)

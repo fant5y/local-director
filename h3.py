@@ -111,7 +111,7 @@ def expand_ref(r, *, still=True):
     return out
 
 
-OUTFIT_KINDS = {"person", "anthro", "animal", "creature", "robot", "other"}
+CHARACTER_KINDS = {"person", *SUBJECTS}
 
 
 def pick_body(proj, beat, r):
@@ -141,7 +141,7 @@ def selected_refs(proj, beat):
         if i not in by_id:
             continue
         for x in expand_ref(by_id[i], still=False):
-            if by_id[i].get("kind") in OUTFIT_KINDS:
+            if by_id[i].get("kind") in CHARACTER_KINDS:
                 body = pick_body(proj, beat, by_id[i])
                 if body:
                     x = {**x, "body_file": body}
@@ -182,7 +182,11 @@ def has_child(beat, members, prompt=""):
 
 def _who(c):
     if c.get("kind") in SUBJECTS:
-        return (c.get("who") if c.get("pic_key") else None) or SUBJECTS[c["kind"]][0]
+        if c.get("pic_key"):
+            return c.get("who") or "subject"
+        gender = {"woman": "female", "man": "male", "female": "female", "male": "male"}.get(c.get("who"))
+        label = SUBJECTS[c["kind"]][0]
+        return " ".join(filter(None, (c.get("age"), gender, label)))
     who = (c.get("who") or "person").strip()
     age = c.get("age", "adult")
     if not c.get("who"):

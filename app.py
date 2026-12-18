@@ -364,9 +364,7 @@ def assign_refs(proj):
             if not cands or any(p["id"] in picked for p in cands):
                 continue
             want = next((v for k, v in ages.items() if h3.same_person(k, cands[0]["name"])), "")
-            if cands[0].get("kind") in h3.SUBJECTS:
-                match = cands
-            elif want:
+            if want:
                 match = [r for r in cands if r.get("age") == want]
                 if not match and want in ("young adult", "adult"):
                     match = [r for r in cands if r.get("age") in ("young adult", "adult")]
@@ -1174,7 +1172,7 @@ def ref_files_for(proj, beat):
             if path.exists():
                 files.append(path)
                 names.append(h3.group_label(r) if r.get("kind") == "group" else r["name"])
-                if r.get("kind") in h3.OUTFIT_KINDS:
+                if r.get("kind") in h3.CHARACTER_KINDS:
                     body = h3.pick_body(proj, beat, r)
                     bpath = media_dir(proj["id"], "refs") / body if body else None
                     if bpath and bpath.exists():
@@ -2177,7 +2175,8 @@ def pic_labels(proj, beat, files, labels):
         base = Path(str(f)).name
         if n.endswith(" (outfit)"):
             who = n[:-9]
-            r = next((x for x in proj["refs"] if x["name"] == who), None)
+            r = next((x for x in proj["refs"] if x["name"] == who and any(
+                photo["file"] == base for photo in x.get("bodies") or [])), None)
             letter = next((str(b.get("outfit") or "").upper() for b in (r or {}).get("bodies", []) if b["file"] == base), "")
             out.append(f"{who} (clothes{', outfit ' + letter if letter else ''})")
         elif n in places:
@@ -2281,15 +2280,32 @@ def api_ref_add(pid):
     rid = "r" + uuid.uuid4().hex[:6]
     fn = f"{rid}{ext}"
     load_project(pid)
-    f.save(media_dir(pid, "refs") / fn)
     info = ref_info(request.form)
+    outfit_file = request.files.get("outfit_file")
+    if outfit_file:
+        if info.get("kind", "person") not in h3.CHARACTER_KINDS:
+            raise ApiError("Choose a character reference for this outfit.")
+        suffix = Path(outfit_file.filename).suffix.lower()
+        if suffix not in IMG_EXT:
+            raise ApiError("Choose a PNG, JPG or WebP outfit photo.")
+        outfit_name = f"{rid}_body{uuid.uuid4().hex[:5]}{suffix}"
+        letter = outfit_letter(request.form.get("outfit"))
+        info["bodies"] = [{"file": outfit_name, "outfit": letter}]
+    folder = media_dir(pid, "refs")
 
     def add(p):
         p["refs"].append({"id": rid, "name": name, "file": fn, "kind": "person", "age": "adult", "who": "",
                           "look": "", **info})
         assign_refs(p)
+    f.save(folder / fn)
+    if outfit_file:
+        outfit_file.save(folder / outfit_name)
     update_project(pid, add)
     return jsonify(load_project(pid))
+
+
+def outfit_letter(value):
+    return re.sub(r"[^A-Za-z0-9]", "", value or "")[:3].upper()
 
 
 def ref_info(data):
@@ -2298,7 +2314,7 @@ def ref_info(data):
         out["sheet"] = str(data["sheet"]).lower() == "true"
     if out.get("kind") in ("place", "group"):
         out["sheet"] = False
-    if out.get("kind") not in (None, "person", "place", "group", *h3.SUBJECTS) or out.get("age") not in (None, *h3.AGES):
+    if out.get("kind") not in (None, "place", "group", *h3.CHARACTER_KINDS) or out.get("age") not in (None, *h3.AGES):
         raise ApiError("unknown reference type or age")
     return out
 
@@ -2315,8 +2331,6 @@ def api_ref_edit(pid, rid):
         if not r:
             raise ApiError("reference not found", 404)
         r.update(info)
-        if r["kind"] in h3.SUBJECTS:
-            r.update(age="adult", who="")
         assign_refs(p)
     update_project(pid, op)
     return jsonify(load_project(pid))
@@ -2329,14 +2343,14 @@ def api_ref_body_add(pid, rid):
     ext = Path(f.filename).suffix.lower() if f else ""
     if not f or ext not in IMG_EXT:
         raise ApiError("Choose a png / jpg / webp full-length photo.")
-    outfit = re.sub(r"[^A-Za-z0-9]", "", request.form.get("outfit") or "")[:3].upper()
+    outfit = outfit_letter(request.form.get("outfit"))
     fn = f"{rid}_body{uuid.uuid4().hex[:5]}{ext}"
     load_project(pid)
     f.save(media_dir(pid, "refs") / fn)
 
     def op(p):
         r = next((x for x in p["refs"] if x["id"] == rid), None)
-        if not r or r.get("kind") not in h3.OUTFIT_KINDS:
+        if not r or r.get("kind") not in h3.CHARACTER_KINDS:
             (media_dir(pid, "refs") / fn).unlink(missing_ok=True)
             raise ApiError("Choose a character reference for this outfit.", 404)
         bodies = [b for b in r.get("bodies") or [] if str(b.get("outfit", "")).upper() != outfit or not outfit]
