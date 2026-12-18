@@ -336,11 +336,18 @@ function renderStory(){
     <label>Film name</label><input id="f_name" value="${esc(p.name)}">
     <label>Story (as short or detailed as you like; any dialogue you write is kept)</label><textarea id="f_theme" style="min-height:150px" placeholder="e.g. A US-born daughter returns to her grandmother's village in Mithila and finds the old letters her mother never opened…">${esc(p.theme)}</textarea>
     <div class="row">
-      <div><label class="check" style="margin-bottom:6px"><input id="f_auto" type="checkbox" ${p.auto_length?'checked':''}> Let the writer decide the length (best for the story)</label><label id="lenLbl"><span id="timerLbl">Length: <b id="durLbl"></b> → <b id="estLbl"></b></span><span id="narrLbl" style="display:none"><b>Narrative mode:</b> the writer decides how many scenes the story needs</span></label>
-        <input id="f_dur" type="range" min="${clip}" max="1200" step="${clip}" value="${p.duration_sec}"><div class="hint" id="longWarn"></div></div>
+      <div><label for="f_mode">Plan by</label>
+        <select id="f_mode">
+          <option value="auto" ${p.auto_length?'selected':''}>Let the writer decide</option>
+          <option value="seconds" ${!p.auto_length&&!p.scene_count?'selected':''}>Total length</option>
+          <option value="scenes" ${!p.auto_length&&p.scene_count?'selected':''}>Scene count</option>
+        </select></div>
+      <div id="targetBox" hidden><label id="targetLabel" for="f_target">Seconds</label>
+        <input type="number" id="f_target" min="1" step="1" required></div>
       <div><label>Seconds per video clip</label><select id="f_clip">${[5,6,8,10,12,15].map(v=>`<option ${v==clip?'selected':''}>${v}</option>`).join('')}</select></div>
       <div><label>Dialogue language</label><input id="f_lang" value="${esc(p.language)}"></div>
     </div>
+    <div id="timePreview" class="hint" aria-live="polite"></div>
     <div class="row"><div><label>Visual style <small class="mute">(leave empty and the writer chooses what suits the story)</small></label><textarea id="f_style" style="min-height:56px" placeholder="e.g. warm golden-hour light, natural skin tones, calm static camera">${esc(p.style_pref)}</textarea></div>
       <div><label>Extra notes (optional)</label><textarea id="f_notes" style="min-height:56px" placeholder="tone, ending you want, things to avoid…">${esc(p.notes)}</textarea></div></div>
     <div class="actions"><button class="b p" id="planBtn">✨ Break into beats &amp; write scripts</button>
@@ -362,40 +369,61 @@ function renderStory(){
     <label>Style bible (used in every video prompt)</label><textarea id="b_style">${esc(p.style_bible)}</textarea>
     <div class="actions"><button class="b p" onclick="S.tab='board';render()">Go to storyboard →</button></div></div>`:''}
   </div></div>`;
-  const save=guard(async()=>{S.project=await api('/api/projects/'+p.id,'PATCH',{name:$('#f_name').value,theme:$('#f_theme').value,duration_sec:+$('#f_dur').value,auto_length:$('#f_auto').checked,clip_seconds:+$('#f_clip').value,language:$('#f_lang').value,style_pref:$('#f_style').value,notes:$('#f_notes').value});loadProjects()});
-  ['f_name','f_theme','f_lang','f_style','f_notes','f_auto'].forEach(i=>$('#'+i).onchange=save);
+  const mode=$('#f_mode'), target=$('#f_target'), clipSelect=$('#f_clip');
+  let seconds=p.duration_sec, count=p.scene_count||Math.max(1,Math.round(seconds/clip));
+  const formatTime=n=>n<60?n+'s':Math.floor(n/60)+'m '+n%60+'s';
+  function previewLength(){
+    const unit=+clipSelect.value, fixed=mode.value==='scenes';
+    const preview=$('#timePreview');
+    if(mode.value==='auto'){
+      preview.textContent='The writer chooses the number of scenes.';
+      return;
+    }
+    if(!target.validity.valid){
+      preview.textContent=`Enter a whole number from ${target.min} to ${target.max}.`;
+      return;
+    }
+    const value=target.valueAsNumber;
+    count=fixed?value:(value<=unit?1:Math.max(2,Math.round(value/unit)));
+    seconds=fixed?count*unit:value;
+    const estimate=fixed||count===1?'':'About ';
+    preview.textContent=estimate+count+(count===1?' scene':' scenes')+' × '+unit+'s = '+formatTime(count*unit)
+      +(count>60?' · Large plans may exceed the writer’s context window.':'');
+  }
+  function showLength(){
+    const fixed=mode.value==='scenes', auto=mode.value==='auto';
+    $('#targetBox').hidden=target.disabled=auto;
+    $('#targetLabel').textContent=fixed?'Number of scenes':'Target seconds';
+    target.min=fixed?1:+clipSelect.value;
+    target.max=fixed?240:1200;
+    target.value=fixed?count:Math.max(+target.min,Math.min(+target.max,seconds));
+    previewLength();
+  }
+  const save=async()=>{
+    if(!target.reportValidity())return false;
+    const data={name:$('#f_name').value,theme:$('#f_theme').value,
+      auto_length:mode.value==='auto',scene_count:mode.value==='scenes'?count:0,
+      duration_sec:seconds,clip_seconds:+clipSelect.value,language:$('#f_lang').value,
+      style_pref:$('#f_style').value,notes:$('#f_notes').value};
+    S.project=await api('/api/projects/'+p.id,'PATCH',data);
+    loadProjects();
+    return true;
+  };
+  const saveStory=guard(save);
+  ['f_name','f_theme','f_lang','f_style','f_notes'].forEach(i=>$('#'+i).onchange=saveStory);
+  target.oninput=previewLength;
+  target.onchange=saveStory;
+  mode.onchange=clipSelect.onchange=()=>{showLength();saveStory()};
+  showLength();
   $('#f_sets').onchange=guard(async()=>{S.project=await api(`/api/projects/${p.id}/sets`,'PUT',{text:$('#f_sets').value});toast2('Sets saved.')});
   $('#f_usecost').onchange=guard(async()=>{S.project=await api(`/api/projects/${p.id}`,'PATCH',{use_costumes:$('#f_usecost').checked});toast2($('#f_usecost').checked?'The writer will plan costumes with the film.':'No costumes will be invented. Clothes come from your photos.')});
   $('#f_cost').onchange=guard(async()=>{S.project=await api(`/api/projects/${p.id}/costumes`,'PUT',{text:$('#f_cost').value});toast2('Costumes saved; scenes updated.')});
-  const longNote=()=>{const n=Math.round(+$('#f_dur').value/+$('#f_clip').value);$('#longWarn').textContent=n>60?`${n} scenes in one go is a lot. The plan can get cut off. Raise “Context size” in Setup (32768 or more), or split the film into parts of 5-8 minutes.`:''};
-  const applyMode=()=>{const on=$('#f_auto').checked;$('#timerLbl').style.display=on?'none':'';$('#narrLbl').style.display=on?'':'none';$('#f_dur').disabled=on;$('#f_dur').style.opacity=on?.35:1;
-    if(on)$('#longWarn').textContent='No scene quota. The writer adds a scene only when the story shifts (a feeling, a change of power or a reveal) and splits any speech longer than about 10 seconds into more scenes. “Seconds per video clip” is only how long each clip renders.';else longNote()};
-  $('#f_auto').addEventListener('change',applyMode);
-  const duration=$('#f_dur'), clipSelect=$('#f_clip');
-  function showDuration(){
-    const seconds=Number(duration.value);
-    const count=Math.round(seconds/Number(clipSelect.value));
-    $('#durLbl').textContent=seconds<60 ? seconds+'s' : Math.floor(seconds/60)+'m '+seconds%60+'s';
-    $('#estLbl').textContent=count===1 ? '1 scene' : 'about '+count+' scenes';
-    if(!$('#f_auto').checked) longNote();
-  }
-  duration.oninput=showDuration;
-  clipSelect.onchange=()=>{
-    const seconds=Number(duration.value);
-    const single=seconds===Number(duration.min);
-    duration.min=duration.step=clipSelect.value;
-    duration.value=single ? clipSelect.value : seconds;
-    showDuration();
-    save();
-  };
-  showDuration();
-  applyMode();
-  $('#f_dur').onchange=save;
   wireRefs();
   $('#planBtn').onclick=guard(async()=>{
     if(!P().refs.length&&!confirm('No references added yet, so the writer will not know your characters. Continue anyway?'))return;
     if(p.beats.length&&!confirm('This replaces the current scenes and prompts (generated images stay on disk). Continue?'))return;
-    await save();await api(`/api/projects/${p.id}/plan`,'POST');pollJobs();toast2('Planning started — watch the progress bar at the bottom.');
+    if(!await save())return;
+    await api(`/api/projects/${p.id}/plan`,'POST');pollJobs();toast2('Planning started — watch the progress bar at the bottom.');
   });
   if(p.title){
     $('#b_log').onchange=guard(async()=>{S.project=await api('/api/projects/'+p.id,'PATCH',{logline:$('#b_log').value})});
@@ -818,7 +846,7 @@ async function renderSetup(){
   const c=S.config=await api('/api/config');const st=S.status||{};const models=(st.llm&&st.llm.models)||[];
   const l=c.llm,g=l.gemini,o=l.ollama,x=l.openai;
   $('#main').innerHTML=`
-  <div class="card" data-acc="writer"><h2>Writer <small>breaks the story into beats and writes Hindi dialogue + prompts</small></h2>
+  <div class="card" data-acc="writer"><h2>Writer <small>breaks the story into beats and writes dialogue + prompts</small></h2>
     <label>Active writer</label><select id="c_writer">${[['gemini','Gemini (cloud, free tier)'],['ollama','Ollama (on your PC)'],['openai','Other OpenAI-compatible API (e.g. NVIDIA)']].map(([v,t])=>`<option value="${v}" ${l.writer===v?'selected':''}>${t}</option>`).join('')}</select>
     <div class="row"><div><label>Gemini API key ${g.key_set?'<span class="pill ok">saved</span>':''}</label><input id="c_gkey" type="password" autocomplete="off" placeholder="${g.key_set?'leave blank to keep':'paste your key'}"></div>
       <div><label>Gemini model</label><input id="c_gmodel" value="${esc(g.model)}"></div>
@@ -830,7 +858,7 @@ async function renderSetup(){
     <div class="row"><div><label>Other API URL</label><input id="c_xurl" value="${esc(x.url)}"></div>
       <div><label>Model</label><input id="c_xmodel" value="${esc(x.model)}"></div>
       <div><label>API key ${x.key_set?'<span class="pill ok">saved</span>':''}</label><input id="c_xkey" type="password" autocomplete="off" placeholder="${x.key_set?'leave blank to keep':''}"></div></div>
-    <label class="check"><input id="c_review" type="checkbox" ${l.review?'checked':''}> Second pass: check positions, replies and Hindi grammar (better, but roughly doubles writing time)</label>
+    <label class="check"><input id="c_review" type="checkbox" ${l.review?'checked':''}> Second pass: check positions, replies and grammar (better, but roughly doubles writing time)</label>
     <div class="actions"><button class="b p" onclick="saveConfig()">Save settings</button><button class="b" onclick="testWriter()">Save &amp; test writer</button><span id="testOut" class="hint"></span></div>
     <div class="hint">Keys are stored only on this PC, in data/config.json. Don’t share that file.</div></div>
   <div class="card" data-acc="minimax"><h2>MiniMax video <small>reference-to-video workflow</small></h2><div id="mm">…</div></div>

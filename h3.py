@@ -292,7 +292,7 @@ def compose_prompt(proj, beat, members, continued, frame_picture):
         words = words.strip().strip('"“”')
         if not re.search(r"[.?!।…]$", words):
             words += "।" if proj.get("language", "").lower().startswith("hi") else "."
-        lang = proj.get("language") or "Hindi"
+        lang = proj.get("language") or "English"
         spoken.append(f"{who}{manner} says, <d>[{lang}] {words}</d>")
 
     action = tagged(beat.get("action") or beat.get("summary") or "").strip()

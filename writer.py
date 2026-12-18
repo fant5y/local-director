@@ -265,7 +265,7 @@ def fill(tpl, **kw):
     return tpl
 
 
-SYSTEM = ("You are a film director and a Hindi-cinema screenwriter preparing a short film for an AI video model. "
+SYSTEM = ("You are a film director and screenwriter preparing a short film for an AI video model. "
           "You follow the writer's story faithfully: keep their events, order, characters, ending and any dialogue "
           "they wrote. Respect each subject's species, design, scale and movement. Use only anatomy that fits "
           "the subject. Give non-human subjects speech, clothing or human gestures only when supported by the "
@@ -299,6 +299,7 @@ OUTLINE = """THE STORY (follow it faithfully):
 @STORY@
 
 EXTRA NOTES: @NOTES@
+DIALOGUE LANGUAGE: @LANG@
 VISUAL STYLE FROM THE WRITER OF THE STORY: @STYLE@
 REFERENCE NOTES (use exact names, a human may have several ages):
 @CAST@
@@ -366,11 +367,11 @@ Write the scripts for beats @FIRST@ to @LAST@ only. Their details and scene card
 @BEATS@
 
 DIALOGUE RULES (language: @LANG@):
-- Natural spoken @LANG@, as people really talk. Hindi must be in Devanagari. Correct gender and number agreement.
+- Natural spoken @LANG@, as people really talk. Correct gender and number agreement. @LANG_RULES@
 - Use each beat's dialogue_words_max and speech_seconds_max. Allow natural pauses. Silence is allowed (empty list).
 - If the story has more speech than that for this beat, write only the part that belongs to this beat (see its summary); the other lines belong to the neighbouring beats.
 - Do not state the emotion; show it through the key object, a pause or a small action.
-- Every reply must respond to the line before it. Keep "tum / aap / tu" consistent between two people.
+- Every reply must respond to the line before it. Keep the form of address consistent between speakers.
 
 DESCRIPTION RULES (English):
 - "action": present tense, only visible motion that fits the beat's clip_seconds. Aim to stay within action_words_max.
@@ -721,14 +722,13 @@ def _beat_list(items):
 def outline(llm, proj, notify=None, cancelled=None):
     """Plan the beats.
 
-    Narrative mode (proj["auto_length"]): the writer decides how many beats the story needs. Target minutes and seconds
-    per clip are NOT part of the prompt. The plan is asked for in rounds until the writer says the story is done.
-    Timer mode: the old quota, in chunks for long films (one huge reply gets cut off).
+    Automatic mode follows the story. Timed mode estimates a count from seconds.
+    Fixed-count mode validates each batch before saving the new storyboard.
     """
     clip = max(3, int(proj["clip_seconds"]))
     narrative = bool(proj.get("auto_length"))
     size = CHUNK.get(llm.get("writer"), 12)
-    base = dict(STORY=proj["theme"], NOTES=proj.get("notes") or "none",
+    base = dict(STORY=proj["theme"], LANG=proj.get("language") or "English", NOTES=proj.get("notes") or "none",
                 STYLE=(proj.get("style_pref") or "").strip() or "none given - you choose what suits this story",
                 CAST=cast_text(proj), COSTUMES=costume_block(proj),
                 BEATRULES=fill(BEATRULES, CLIP=clip, CAP=min(clip, SPEECH_CAP), WORDS=2 * min(clip, SPEECH_CAP)))
@@ -763,7 +763,8 @@ def outline(llm, proj, notify=None, cancelled=None):
                 break
         head["beats"] = beats
         return split_long_speech(llm, head, notify, cancelled, cap=min(clip, SPEECH_CAP))
-    if proj["duration_sec"] <= clip:
+    fixed = int(proj.get("scene_count") or 0)
+    if fixed == 1 or (not fixed and proj["duration_sec"] <= clip):
         runtime = f"RUNTIME: exactly one {clip}-second clip. Return exactly one beat."
         fit = "Show one complete moment. Keep dialogue brief enough to fit or use silence."
         base["BEATRULES"] = (
@@ -778,9 +779,16 @@ def outline(llm, proj, notify=None, cancelled=None):
         result["beats"] = beats
         return result
 
-    total = max(2, round(proj["duration_sec"] / clip))
+    total = fixed or max(2, int(proj["duration_sec"] / clip + 0.5))
+    if fixed:
+        base["BEATRULES"] = (
+            f"Plan exactly {fixed} beats for the whole film. Each beat lasts {clip} seconds. "
+            f"Allow at most {min(clip, SPEECH_CAP)} seconds of dialogue per beat, including pauses. "
+            "Estimate speech_seconds. Distribute dialogue across the requested beats only. "
+            "Leave room for visible action. Keep the ending in the final beat."
+        )
     vals = dict(SECONDS=proj["duration_sec"], CLIP=clip)
-    if total <= size + 3:
+    if not fixed and total <= size + 3:
         runtime, fit = _runtime(False, N=total, LO=max(2, round(total * 0.8)), HI=max(3, round(total * 1.2)), **vals)
         d = chat_json(llm, SYSTEM, fill(OUTLINE, RUNTIME=runtime, FIT=fit, PART="", **base), "beats", notify, cancelled)
         return split_long_speech(llm, d, notify, cancelled, cap=min(clip, SPEECH_CAP))
@@ -804,8 +812,14 @@ def outline(llm, proj, notify=None, cancelled=None):
                    "Do not wrap the story up yet: it carries on after these beats. ")
                 + ("" if a == 1 else 'Return only {"beats": [...]} with the same fields (no title / logline / style_bible).'))
         runtime, fit = _runtime(False, N=m, LO=m, HI=m, **vals)
-        d = chat_json(llm, SYSTEM, fill(OUTLINE, RUNTIME=runtime, FIT=fit, PART=part, **base), "beats", notify, cancelled)
+        if fixed:
+            runtime = f"Return exactly {m} beats in this batch, {clip} seconds each."
+        prompt = fill(OUTLINE, RUNTIME=runtime, FIT=fit, PART=part, **base)
+        d = chat_json(llm, SYSTEM, prompt, "beats", notify, cancelled)
         got = _beat_list(d.get("beats", []))
+        if fixed and len(got) != m:
+            raise RuntimeError(f"Expected {m} scenes for scenes {a}–{b}, received {len(got)}. "
+                               "The existing storyboard was kept. Please retry planning.")
         if a == 1:
             head = {k: d.get(k, "") for k in ("title", "logline", "style_bible")}
         if not got:
@@ -813,6 +827,8 @@ def outline(llm, proj, notify=None, cancelled=None):
             continue
         beats += got[:m]
     head["beats"] = beats
+    if fixed:
+        return head
     return split_long_speech(llm, head, notify, cancelled, cap=min(clip, SPEECH_CAP))
 
 
@@ -991,7 +1007,8 @@ def write_batch(llm, proj, indexes, notify=None, cancelled=None):
     prev = "\n".join(f"Beat {k + 1}: {beats[k].get('dialogue') or '(silent)'}\n  ends: {beats[k].get('action', '')[-300:]}"
                      for k in range(max(0, first - 2), first)) or "(this is the opening)"
     common = dict(TITLE=proj["title"], LOGLINE=proj["logline"], STYLE=proj["style_bible"], STORY=proj["theme"],
-                  CAST=cast_text(proj), LANG=proj["language"],
+                  CAST=cast_text(proj), LANG=proj["language"] or "English",
+                  LANG_RULES="Use Devanagari." if proj["language"].lower().startswith("hi") else "",
                   IMGSPEC=IMGSPEC.get(IMAGE_MODEL, IMGSPEC["qwen"]),
                   IMGRULES=img_rules())
     user = fill(WRITE, OUTLINE="\n".join(f"{k + 1}. [{b.get('link')}] {b['title']}: {b['summary']}"

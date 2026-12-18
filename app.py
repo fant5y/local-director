@@ -1,5 +1,5 @@
 """
-Local Director - your story -> beats + Hindi dialogue -> MiniMax H3 clips in ComfyUI -> one film.
+Local Director - your story -> beats + dialogue -> MiniMax H3 clips in ComfyUI -> one film.
 The app runs on your PC; the writer can be Gemini (cloud) or a local model.
 Start with start.bat (Windows) or `python app.py`.
 """
@@ -49,7 +49,7 @@ DEFAULT_CONFIG = {
     "llm": writer.DEFAULT_LLM,
     "comfy": {"url": "http://127.0.0.1:8188"},
     "film": {
-        "clip_seconds": 10,
+        "clip_seconds": 5,
         "fps": 24,
         "image_model": "qwen",
         "ph3_width": 0,
@@ -59,7 +59,7 @@ DEFAULT_CONFIG = {
         "ideogram_boxes": False,
         "width": 1280,
         "height": 720,
-        "language": "Hindi",
+        "language": "English",
         "ref_prefix": True,
         "chain_headshots": False,
     },
@@ -315,7 +315,7 @@ def new_project(name):
         "id": pid, "name": name or "Untitled film", "created": now(), "updated": now(),
         "theme": "", "notes": "", "duration_sec": 120, "clip_seconds": c["clip_seconds"],
         "language": c["language"],
-        "style_pref": "", "auto_length": True,
+        "style_pref": "", "auto_length": True, "scene_count": 0,
         "title": "", "logline": "", "style_bible": "",
         "characters": [], "locations": [], "refs": [], "beats": [], "costumes": {}, "sets": {}, "use_costumes": True, "schema": 4,
     }
@@ -943,7 +943,9 @@ def write_scripts(job, pid, indexes_by_id, enforce=True):
         update_project(pid, apply)
         done += len(batch)
     if enforce:
-        enforce_speech(job, pid, set(indexes_by_id))
+        film = load_project(pid)
+        if film.get("auto_length") or not film.get("scene_count"):
+            enforce_speech(job, pid, set(indexes_by_id))
         update_project(pid, lambda p: staging.fix_variety(p["beats"]))
 
 
@@ -1064,6 +1066,8 @@ def job_plan(pid):
                 proj = load_project(pid)
         job["message"] = f"Reading your story and planning beats with {writer.writer_label(llm)}..."
         d = writer.outline(llm, proj, _notify(job), lambda: job["cancel"])
+        if job["cancel"]:
+            raise Cancelled()
         raw = [b for b in d.get("beats", []) if isinstance(b, dict)]
         if len(raw) < 1:
             raise RuntimeError("The writer returned no beats. Try again.")
@@ -1725,9 +1729,11 @@ def api_config():
 
 @app.route("/api/writer/test", methods=["POST"])
 def api_writer_test():
-    llm = cfg()["llm"]
+    settings = cfg()
+    llm = settings["llm"]
+    language = settings["film"]["language"]
     try:
-        text = writer.chat(llm, "You write natural spoken Hindi film dialogue.",
+        text = writer.chat(llm, f"You write natural spoken film dialogue in {language}.",
                            "Write one short line a wife says as her train is leaving. Reply with the line only.",
                            json_mode=False)
     except RuntimeError as e:
@@ -1790,7 +1796,7 @@ def api_projects():
     return jsonify(items)
 
 
-PROJECT_FIELDS = {"name", "theme", "notes", "duration_sec", "clip_seconds", "language", "style_pref", "auto_length", "score", "title",
+PROJECT_FIELDS = {"name", "theme", "notes", "duration_sec", "scene_count", "clip_seconds", "language", "style_pref", "auto_length", "score", "title",
                   "logline", "style_bible", "characters", "locations", "use_costumes"}
 
 
@@ -1805,7 +1811,21 @@ def api_project(pid):
         def setp(p):
             for k, v in body.items():
                 if k in PROJECT_FIELDS:
-                    p[k] = int(v) if k in ("duration_sec", "clip_seconds") else v
+                    if k in ("duration_sec", "clip_seconds", "scene_count"):
+                        try:
+                            v = int(v)
+                        except (TypeError, ValueError):
+                            raise ApiError("Enter a whole number for the film length.")
+                    p[k] = v
+            if "scene_count" in body:
+                if p.get("auto_length"):
+                    p["scene_count"] = 0
+                if not 0 <= p["scene_count"] <= 240 or p["clip_seconds"] <= 0:
+                    raise ApiError("Use 1–240 scenes and a positive clip length.")
+                if p["scene_count"]:
+                    p["duration_sec"] = p["scene_count"] * p["clip_seconds"]
+                elif not p.get("auto_length") and not p["clip_seconds"] <= p["duration_sec"] <= 1200:
+                    raise ApiError("Target length must be between one clip and 1,200 seconds.")
             if "characters" in body or "locations" in body:
                 assign_refs(p)
         update_project(pid, setp)
