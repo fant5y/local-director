@@ -500,6 +500,9 @@ def cast_text(proj):
             continue
         if r.get("kind") in h3.SUBJECTS:
             label = h3.SUBJECTS[r["kind"]][0]
+            if r["kind"] in h3.OUTFIT_KINDS and r.get("bodies"):
+                letters = sorted({b.get("outfit") or "any" for b in r["bodies"]})
+                label += f", outfit photos: {', '.join(letters)}. Keep the referenced clothes"
             people.append(f"- {r['name']} ({label}): {r.get('look') or 'use story details'}")
             continue
         if r.get("kind") == "place":
@@ -635,6 +638,20 @@ def compose_wardrobe(costumes, outfits):
     return "; ".join(parts)
 
 
+def outfit_options(proj):
+    """Include uploaded outfit letters without inventing wardrobe descriptions."""
+    options = {name: dict(items) for name, items in (proj.get("costumes") or {}).items()}
+    names = {base_name(n): n for n in options}
+    for ref in proj.get("refs", []):
+        if ref.get("kind") not in h3.OUTFIT_KINDS:
+            continue
+        name = names.setdefault(base_name(ref["name"]), ref["name"])
+        for photo in ref.get("bodies") or []:
+            if photo.get("outfit"):
+                options.setdefault(name, {}).setdefault(photo["outfit"].upper(), "")
+    return options
+
+
 def clean_outfits(costumes, outfits):
     """Keep only outfits that exist in the list, keyed by the list's own spelling of the name."""
     index = {base_name(k): (k, v) for k, v in (costumes or {}).items()}
@@ -685,7 +702,7 @@ def assign_outfits(llm, proj, indexes, notify=None, cancelled=None):
         except (TypeError, ValueError, AttributeError):
             continue
         if k in indexes:
-            out[k] = clean_outfits(proj.get("costumes"), x.get("outfits"))
+            out[k] = clean_outfits(outfit_options(proj), x.get("outfits"))
     return out
 
 

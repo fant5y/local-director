@@ -79,7 +79,13 @@ def brief(proj, beat, names, follows, scene_text, style, who, canvas=""):
         src = f"<Picture {p}>" if p else "<Picture 1>"
         if c.get("kind") in h3.SUBJECTS:
             defs.append(f"{t} is {c['name']}, the {who(c)} in {src}{look}.")
-            rel.append(f"{t} retains the {h3.SUBJECTS[c['kind']][1]} from {src}.")
+            outfit = pic.get(c["name"].lower() + " (outfit)")
+            traits = h3.SUBJECTS[c["kind"]][1]
+            if outfit:
+                traits = traits.removesuffix(" and outfit")
+                defs[-1] += f" The outfit comes from <Picture {outfit}>."
+            rel.append(f"{t} retains the {traits} from {src}."
+                       + (f" Clothing and accessories match <Picture {outfit}>." if outfit else ""))
             continue
         bp = pic.get(c["name"].lower() + " (outfit)")
         defs.append(f"{t} is {c['name']}, the {who(c)} in {src}{look}."

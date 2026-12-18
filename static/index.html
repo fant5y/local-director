@@ -393,10 +393,27 @@ const KINDS=[['person','Person'],['group','Group'],['animal','Animal'],
   ['anthro','Anthropomorphic character'],['creature','Creature / fantasy being'],
   ['robot','Robot / AI'],['object','Object / prop'],['vehicle','Vehicle'],
   ['place','Place / environment'],['other','Other']],AGEOPTS=AGES.map(a=>[a,a]),WHO=[['','—'],['woman','female'],['man','male']];
+const canWear=r=>['person','anthro','animal','creature','robot','other'].includes(r.kind);
+function sceneOutfits(b){
+  const key=n=>n.replace(/\(.*?\)/g,'').trim().toLowerCase();
+  const names=new Set((b.characters||[]).map(key));
+  const options=structuredClone(P().costumes||{});
+  for(const r of P().refs.filter(canWear)){
+    if(b.refs.includes(r.id))names.add(key(r.name));
+    if(!names.has(key(r.name)))continue;
+    const name=Object.keys(options).find(n=>key(n)===key(r.name))||r.name;
+    for(const photo of r.bodies||[]){
+      if(!photo.outfit)continue;
+      if(!Object.hasOwn(options,name))Object.defineProperty(options,name,{value:{},enumerable:true});
+      options[name][photo.outfit]??='Uploaded photo';
+    }
+  }
+  return Object.entries(options).filter(([n])=>names.has(key(n)));
+}
 function bodiesBox(r){
   const letters=Object.keys((P().costumes||{})[Object.keys(P().costumes||{}).find(n=>n.toLowerCase()===r.name.toLowerCase())]||{});
-  const L=letters.length?letters:['A','B','C','D'];
-  return `<div class="bodies"><div class="hint" title="Full-length photo in the exact outfit. The headshot gives the face, this photo gives the clothes.">Full-length outfit photos</div>
+  const L=[...new Set([...letters,'A','B','C','D',...(r.bodies||[]).map(b=>b.outfit).filter(Boolean)])];
+  return `<div class="bodies"><div class="hint" title="Full-length photo in the exact outfit. The main reference defines identity. This photo supplies the outfit.">Full-length outfit photos</div>
     <div class="bimgs">${(r.bodies||[]).map(b=>`<div class="bimg" title="Outfit ${esc(b.outfit||'any')}"><img src="${media('refs',b.file)}"><i>${esc(b.outfit||'any')}</i><button class="x" onclick="delBody('${r.id}','${b.file}')">×</button></div>`).join('')}</div>
     <div class="row2"><select id="bo_${r.id}" title="Which outfit is this photo?">${L.map(x=>`<option>${esc(x)}</option>`).join('')}<option value="">any outfit</option></select>
     <label class="b s addbody">+ Add<input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="addBody('${r.id}',this)"></label></div></div>`;
@@ -413,7 +430,7 @@ function refsCard(){
     ${r.kind!=='person'?'':`<div class="row2"><select data-r="${r.id}" data-k="age" title="Age in this photo">${opts(AGEOPTS,r.age)}</select><select data-r="${r.id}" data-k="who" title="Female / male">${opts(WHO,r.who||'')}</select></div>`}
     ${r.kind==='group'?`<input data-r="${r.id}" data-k="members" value="${esc(r.members||'')}" placeholder="names left to right: Maya (woman), Pip (fox), Bolt (robot)" title="Who is in this photo, from left to right">`:''}
     <input data-r="${r.id}" data-k="look" value="${esc(r.look)}" placeholder="appearance, species or materials (optional)">
-    ${r.kind==='person'?bodiesBox(r):''}</div>`).join('')||'<span class="mute">Nothing added yet.</span>'}</div>
+    ${canWear(r)?bodiesBox(r):''}</div>`).join('')||'<span class="mute">Nothing added yet.</span>'}</div>
   <div class="row" style="margin-top:12px;align-items:end">
     <div><label>Name (same spelling as your story)</label><input id="r_name" placeholder="e.g. Maya Malhotra"></div>
     <div><label>Type</label><select id="r_kind">${opts(KINDS,'person')}</select></div>
@@ -537,7 +554,7 @@ function drawFields(){
       <label>Sound</label><input data-f="sound" value="${esc(b.sound)}"></div></details>
     <details class="dacc" data-dk="look" ${op('look',false)}><summary>Action &amp; look <span class="sum">${esc((b.action||'').slice(0,60))}</span></summary><div class="dbody">
       <label>Action (English; use the cast names)</label><textarea data-f="action" style="min-height:100px">${esc(b.action)}</textarea>
-    ${Object.keys(P().costumes||{}).length?`<label>Outfits in this scene</label><div class="row">${Object.entries(P().costumes).filter(([n])=>(b.characters||[]).some(c=>c.replace(/\(.*?\)/g,'').trim().toLowerCase()===n.toLowerCase())).map(([n,o])=>`<div><label>${esc(n)}</label><select data-outfit="${esc(n)}"><option value="">(none)</option>${Object.entries(o).map(([k,v])=>`<option value="${esc(k)}" title="${esc(v)}" ${((b.outfits||{})[n]===k)?'selected':''}>${esc(k)}: ${esc(v.slice(0,38))}</option>`).join('')}</select></div>`).join('')}</div>`:''}
+    ${sceneOutfits(b).length?`<label>Outfits in this scene</label><div class="row">${sceneOutfits(b).map(([n,o])=>`<div><label>${esc(n)}</label><select data-outfit="${esc(n)}"><option value="">Auto (first photo if available)</option>${Object.entries(o).map(([k,v])=>`<option value="${esc(k)}" title="${esc(v)}" ${((b.outfits||{})[n]===k)?'selected':''}>${esc(k)}: ${esc(v.slice(0,38))}</option>`).join('')}</select></div>`).join('')}</div>`:''}
       <label>Wardrobe</label><input data-f="wardrobe" value="${esc(b.wardrobe)}">
       <details><summary>Scene card</summary>${CARD.map(([k,l])=>`<label>${l}</label><input data-card="${k}" value="${esc(card[k])}">`).join('')}
         <div class="hint">After editing the card, press “Rewrite this scene”.</div></details></div></details>
@@ -581,7 +598,7 @@ function drawRefs(){
 const toggleRef=guard(async rid=>{const b=curBeat(),r=P().refs.find(x=>x.id===rid);let refs;
   if(b.refs.includes(rid))refs=b.refs.filter(x=>x!==rid);
   else{const same=P().refs.filter(x=>r.kind!=='place'&&x.kind!=='place'&&x.name.toLowerCase()===r.name.toLowerCase()).map(x=>x.id);refs=[...b.refs.filter(x=>!same.includes(x)),rid]}
-  S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',{refs});drawRefs();drawMedia();renderBoardIf();loadPrompt()});
+  S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',{refs});drawFields();drawMedia();renderBoardIf();loadPrompt()});
 function toggleSceneField(key){
   const input=$('#drawer [data-f="'+key+'"]');
   if(input)input.click();

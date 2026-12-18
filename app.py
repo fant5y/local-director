@@ -973,7 +973,7 @@ def job_split_speech(pid):
 def apply_costumes(p):
     """Rewrite every scene's wardrobe text from its outfit letters (the list's own words, so they never drift)."""
     for b in p["beats"]:
-        b["outfits"] = writer.clean_outfits(p.get("costumes"), b.get("outfits"))
+        b["outfits"] = writer.clean_outfits(writer.outfit_options(p), b.get("outfits"))
         text = writer.compose_wardrobe(p.get("costumes"), b["outfits"])
         if text:
             b["wardrobe"] = text
@@ -1078,7 +1078,7 @@ def job_plan(pid):
                 ages={str(k): h3.norm_age(v) for k, v in b["ages"].items() if h3.norm_age(v)}
                 if isinstance(b.get("ages"), dict) else {},
                 location=str(b.get("location", "")), wardrobe=str(b.get("wardrobe", "")),
-                outfits=writer.clean_outfits(proj.get("costumes"), b.get("outfits")),
+                outfits=writer.clean_outfits(writer.outfit_options(proj), b.get("outfits")),
                 scene_card={k: str(v) for k, v in card.items()},
                 link="new_shot"))
         for nb in beats:
@@ -1174,7 +1174,7 @@ def ref_files_for(proj, beat):
             if path.exists():
                 files.append(path)
                 names.append(h3.group_label(r) if r.get("kind") == "group" else r["name"])
-                if r.get("kind") == "person":
+                if r.get("kind") in h3.OUTFIT_KINDS:
                     body = h3.pick_body(proj, beat, r)
                     bpath = media_dir(proj["id"], "refs") / body if body else None
                     if bpath and bpath.exists():
@@ -1205,7 +1205,7 @@ def outfit_note(names):
         if n and str(n).endswith(" (outfit)"):
             who = n[:-9]
             face = next((j for j, x in enumerate(names) if x == who), None)
-            out.append((f"picture {face + 1} is {who}'s face and hair (keep them exactly) and " if face is not None else "")
+            out.append((f"picture {face + 1} defines {who}'s identity and proportions and " if face is not None else "")
                        + f"picture {k + 1} shows {who}'s complete outfit")
     if not out:
         return ""
@@ -2066,7 +2066,7 @@ def api_beat(pid, bid):
                 if k in ("blocking", "shot_size", "angle", "shot_type"):
                     b["shot"] = staging.shot_text(b) or b.get("shot", "")
                 if k == "outfits":
-                    b["outfits"] = writer.clean_outfits(p.get("costumes"), v)
+                    b["outfits"] = writer.clean_outfits(writer.outfit_options(p), v)
                     text = writer.compose_wardrobe(p.get("costumes"), b["outfits"])
                     if text and text != b.get("wardrobe"):
                         b["wardrobe"] = text
@@ -2336,9 +2336,9 @@ def api_ref_body_add(pid, rid):
 
     def op(p):
         r = next((x for x in p["refs"] if x["id"] == rid), None)
-        if not r or r.get("kind") != "person":
+        if not r or r.get("kind") not in h3.OUTFIT_KINDS:
             (media_dir(pid, "refs") / fn).unlink(missing_ok=True)
-            raise ApiError("Add full-length photos to a person's photo.", 404)
+            raise ApiError("Choose a character reference for this outfit.", 404)
         bodies = [b for b in r.get("bodies") or [] if str(b.get("outfit", "")).upper() != outfit or not outfit]
         for b in (r.get("bodies") or []):
             if outfit and str(b.get("outfit", "")).upper() == outfit:  # replaces the old photo of that outfit

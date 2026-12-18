@@ -111,6 +111,9 @@ def expand_ref(r, *, still=True):
     return out
 
 
+OUTFIT_KINDS = {"person", "anthro", "animal", "creature", "robot", "other"}
+
+
 def pick_body(proj, beat, r):
     """File name of the full-length (outfit) photo of this person that matches the outfit chosen for the scene, or ''."""
     bodies = r.get("bodies") or []
@@ -138,7 +141,7 @@ def selected_refs(proj, beat):
         if i not in by_id:
             continue
         for x in expand_ref(by_id[i], still=False):
-            if by_id[i].get("kind") == "person":
+            if by_id[i].get("kind") in OUTFIT_KINDS:
                 body = pick_body(proj, beat, by_id[i])
                 if body:
                     x = {**x, "body_file": body}
@@ -231,9 +234,14 @@ def compose_prompt(proj, beat, members, continued, frame_picture):
                         f"materials and colours from <Picture {pic}> are retained; the camera angle may differ.")
         elif c.get("kind") in SUBJECTS:
             traits = SUBJECTS[c["kind"]][1]
-            defs.append(f"<Subject {i + 1}> is {c['name']}, the {_who(c)} {source}{look}.")
+            body = files.index(c["body_file"]) + 1 if c.get("body_file") else 0
+            if body:
+                traits = traits.removesuffix(" and outfit")
+            defs.append(f"<Subject {i + 1}> is {c['name']}, the {_who(c)} {source}{look}."
+                        + (f" The outfit comes from <Picture {body}>." if body else ""))
             keep.append(f"<Subject {i + 1}> (appears in [Shot 1]): fully_preserved - "
-                        f"the {traits} from <Picture {pic}> are retained exactly.")
+                        f"the {traits} from <Picture {pic}> are retained exactly."
+                        + (f" Clothing and accessories match <Picture {body}>." if body else ""))
         else:
             body = files.index(c["body_file"]) + 1 if c.get("body_file") else 0
             defs.append(f"<Subject {i + 1}> is {c['name']}, the {_who(c)} {source}{look}."
