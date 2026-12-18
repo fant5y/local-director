@@ -215,6 +215,18 @@ a.b{display:inline-block;text-decoration:none;color:var(--text);border:1px solid
 .addbody{cursor:pointer;margin:0;display:inline-block;text-align:center;white-space:nowrap;flex:none}
 .bodies .row2{display:flex;gap:6px;align-items:center}.bodies .row2 select{flex:1;min-width:0}
 .stillbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:12px 0 6px}.stillbar b{margin-right:4px;font:600 13px Sora,sans-serif}
+/* Keep review actions distinct from generation and destructive actions. */
+.reviewActions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.reviewActions button.b{flex:1 1 145px;min-height:40px;padding:8px 10px}
+button.b.needsApproval,.check.needsApproval{background:#ffcb69;color:#241604;border-color:#ffcb69}
+button.b.isApproved,.check.isApproved{background:#10372e;color:#87f1be;border-color:#328863}
+button.b.bulkApproval{background:#302515;border-color:#c6913c;color:#ffcf77}
+button.b.nextAction,.check.nextAction{background:#95dcff;color:#092439;border-color:#95dcff}
+button.b.frameActive{background:#102e42;color:#95dcff;border-color:#4091b8}
+.check.reviewControl{width:fit-content;padding:8px 12px;border-radius:8px;font-weight:600;cursor:pointer}
+.reviewControl input{accent-color:#147451}
+button.b:is(.needsApproval,.isApproved,.bulkApproval,.nextAction,.frameActive):hover,.reviewControl:hover{filter:brightness(1.12);border-color:currentColor}
+.reviewActions button:focus-visible,.reviewControl:focus-within{outline:2px solid white;outline-offset:3px}
 [hidden]{display:none!important}</style>
 </head>
 <body>
@@ -460,10 +472,10 @@ function renderBoard(){
       <hr><button onclick="exportAll()">Save storyboard files to a folder</button>
       ${p.editor_export?`<a href="/editor-export/${p.id}">⬇ Download the last editor export (${esc(p.editor_export.created)})</a>`:''}
     </div></details>
-    <button class="b" onclick="approveAll()">✓ Approve all</button>
+    <button class="b ${p.beats.every(b=>b.approved)?'isApproved':'bulkApproval'}" onclick="approveAll()" ${p.beats.every(b=>b.approved)?'disabled':''}>${p.beats.every(b=>b.approved)?'✓ All scenes approved':'Approve all scenes'}</button>
     <button class="b" onclick="editorExport()">⬇ Export for editor</button>
     <button class="b" onclick="joinFilm()">Join film</button>
-    <button class="b p" onclick="renderRemaining()">🎬 Render remaining</button></div>
+    <button class="b ${p.beats.every(b=>b.approved)&&p.beats.some(b=>!b.selected_video)?'p':''}" onclick="renderRemaining()">🎬 Render remaining</button></div>
   ${p.film?`<div class="card" data-acc="film"><h2>Finished film <small>${p.film.clips} clips · ${esc(p.film.created)}</small></h2><video controls style="width:100%;max-height:60vh;background:#000" src="/film/${p.id}?t=${encodeURIComponent(p.film.created)}"></video><div class="actions"><a class="b" style="color:var(--accent)" href="/film/${p.id}" download="${esc(p.id)}.mp4">Download film.mp4</a></div></div>`:''}
   <div class="grid">${p.beats.map((b,i)=>{
     const bj=beatJobs(b.id);
@@ -502,7 +514,7 @@ function drawFields(){
     <button class="b s" onclick="delBeat()">Delete</button><button class="x" onclick="closeDrawer()" title="Close">✕</button></div></div>
   <div class="dgrid">
    <div class="dleft"><div id="dMedia"></div>
-    <label>Characters &amp; places in this clip. Click to select</label><div class="chips" id="dRefs"></div>
+    <label>Subjects &amp; places in this clip. Click to select</label><div class="chips" id="dRefs"></div>
     <div id="dWarn"></div>
     ${!b.action&&b.legacy_prompt?'<div class="warn">This scene still uses the video prompt from your earlier version. Editing the dialogue box will not change it until you press “Rewrite this scene”.</div>':''}
     ${b.review_note?`<div class="warn">Checker note: ${esc(b.review_note)}</div>`:''}
@@ -510,7 +522,7 @@ function drawFields(){
    <div class="dright">
     <details class="dacc" data-dk="script" ${op('script',true)}><summary>Script <span class="sum">${esc((b.dialogue||b.summary||'').slice(0,60))}</span></summary><div class="dbody">
       <label>Dialogue. One line each: Name (acting note): words</label><textarea data-f="dialogue" style="min-height:96px;font-size:15px">${esc(b.dialogue)}</textarea>
-      <label class="check"><input type="checkbox" data-f="approved" ${b.approved?'checked':''}> Approved: ready to render</label>
+      <label class="check reviewControl"><input type="checkbox" data-f="approved" ${b.approved?'checked':''}> Scene approved for rendering</label>
       <label>Title</label><input data-f="title" value="${esc(b.title)}">
       <label>What happens</label><textarea data-f="summary">${esc(b.summary)}</textarea>
       <div class="row"><div><label>Start of this clip</label><select data-f="link" ${i?'':'disabled'}><option value="new_shot" ${b.link!=='continue'||!i?'selected':''}>New shot (references only)</option><option value="continue" ${b.link==='continue'&&i?'selected':''}>Continue from previous last frame</option></select></div>
@@ -537,7 +549,7 @@ function drawFields(){
       <details id="sBox" ontoggle="if(this.open)loadStill()"><summary>Exactly what the still image model receives (${imgModelName()})</summary><div id="sPics" class="hint"></div><pre class="prompt" id="sPrompt" style="white-space:pre-wrap">…</pre><button class="b s" onclick="loadStill()">↻ Refresh</button></details>
       <label>LTX video prompt</label><textarea data-f="video_prompt">${esc(b.video_prompt)}</textarea>
       <label class="check"><input type="checkbox" data-f="still_follow" ${i&&b.still_follow!==false?'checked':''} ${i?'':'disabled'}> Still follows the previous scene’s still (untick when the place or time changes)</label>
-      <label class="check"><input type="checkbox" data-f="use_still" ${b.use_still?'checked':''}> For a new shot, open the MiniMax clip on the selected still</label>
+      <label class="check reviewControl"><input type="checkbox" data-f="use_still" ${b.use_still?'checked':''}> For a new shot, open the MiniMax clip on the selected still</label>
       <div class="actions"><button class="b s" onclick="genImg(1)">Generate still</button><button class="b s" onclick="genImg(4)">×4 takes</button><button class="b s" onclick="$('#upImg').click()">⬆ Upload my own start image</button><input type="file" id="upImg" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="uploadImg(this)"><button class="b s" onclick="stillsFrom()">Redo stills from this scene onward</button><button class="b s" onclick="genVid('ltx')">LTX video from still</button></div>
 </details></div></details>
    </div></div>`;
@@ -570,24 +582,42 @@ const toggleRef=guard(async rid=>{const b=curBeat(),r=P().refs.find(x=>x.id===ri
   if(b.refs.includes(rid))refs=b.refs.filter(x=>x!==rid);
   else{const same=P().refs.filter(x=>r.kind!=='place'&&x.kind!=='place'&&x.name.toLowerCase()===r.name.toLowerCase()).map(x=>x.id);refs=[...b.refs.filter(x=>!same.includes(x)),rid]}
   S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',{refs});drawRefs();drawMedia();renderBoardIf();loadPrompt()});
+function toggleSceneField(key){
+  const input=$('#drawer [data-f="'+key+'"]');
+  if(input)input.click();
+}
 function drawMedia(){
   const b=curBeat();if(!b||!$('#dMedia'))return;
   const i=P().beats.indexOf(b);
   const showVid=b.selected_video&&b._view!=='image';
   const busy=beatJobs(b.id);
-  const sig=JSON.stringify([b.still_ok,b.id,showVid,b.selected_video,b.selected_image,b.images,b.videos.map(v=>v.file),b.link,b.refs,isStale(i),busy.map(j=>j.message),i&&P().beats[i-1].selected_video]);
+  const prev=i&&b.link==='continue'&&!ageJump(P().beats[i-1],b)?P().beats[i-1]:null;
+  const needsFrame=!prev&&!b.refs.length&&!(b.selected_image&&b.use_still);
+  const ready=b.approved&&!needsFrame&&(!prev||prev.selected_video)&&!busy.length;
+  for(const key of ['approved','use_still']){
+    const input=$('#drawer [data-f="'+key+'"]');
+    if(!input)continue;
+    input.checked=!!b[key];
+    input.parentElement.className='check reviewControl '+(key==='approved'
+      ? b.approved?'isApproved':'needsApproval'
+      : needsFrame&&b.selected_image?'nextAction':'');
+  }
+  const sig=JSON.stringify([b.approved,b.use_still,!!prev,b.still_ok,b.id,showVid,b.selected_video,b.selected_image,b.images,b.videos.map(v=>v.file),b.link,b.refs,isStale(i),busy.map(j=>j.message),i&&P().beats[i-1].selected_video]);
   if($('#dMedia').dataset.sig===sig)return;
   $('#dMedia').dataset.sig=sig;
-  const prev=i&&b.link==='continue'&&!ageJump(P().beats[i-1],b)?P().beats[i-1]:null;
   $('#dMedia').innerHTML=`
     <div class="stage">${showVid?`<video src="${media('videos',b.selected_video)}" controls></video>`:b.selected_image?`<img src="${media('images',b.selected_image)}">`:'No clip yet'}</div>
     <div class="takes">${b.images.map(f=>`<div class="take ${f===b.selected_image?'sel':''}" onclick="selImg('${f}')"><img src="${media('images',f)}"><button class="x" onclick="event.stopPropagation();delMedia('${f}')">×</button></div>`).join('')}
       ${b.videos.map(v=>`<div class="take ${v.file===b.selected_video?'sel':''}" onclick="selVid('${v.file}')"><video src="${media('videos',v.file)}#t=0.1" muted preload="metadata"></video><em>${v.backend}</em><button class="x" onclick="event.stopPropagation();delMedia('${v.file}')">×</button></div>`).join('')}</div>
     ${isStale(i)?'<div class="warn">The previous scene now uses a different clip. Re-render this one so the join stays smooth.</div>':''}
     ${prev?`<div class="hint">Starts from the last frame of scene ${i}${prev.selected_video?'':' — render that first'}.</div>`:''}
-    <div class="stillbar"><b>Still</b><button class="b s" onclick="genImg(1)">Make still</button><button class="b s" onclick="genImg(4)">×4 takes</button><button class="b s" onclick="$('#upImg').click()">⬆ My own image</button>
-      ${b.selected_image?`<button class="b s ${b.still_ok?'':'p'}" onclick="approveStill()">${b.still_ok?'✓ Still approved (click to undo)':'✓ Approve this still'}</button>`:''}</div>
-    <div class="actions"><button class="b p" onclick="genVid('minimax')">🎬 Render this clip (MiniMax)</button></div>
+    <div class="reviewActions">
+      <button class="b ${b.approved?'isApproved':'needsApproval'}" aria-pressed="${!!b.approved}" title="${b.approved?'Undo scene approval':'Approve the script for video rendering'}" onclick="toggleSceneField('approved')">${b.approved?'✓ Scene approved':'Approve scene'}</button>
+      ${b.selected_image?`<button class="b ${b.still_ok?'isApproved':'needsApproval'}" aria-pressed="${!!b.still_ok}" title="${b.still_ok?'Undo still approval':'Mark this still as reviewed (optional for MiniMax)'}" onclick="approveStill()">${b.still_ok?'✓ Still approved':'Approve still'}</button>`:''}
+      ${b.selected_image&&!prev?`<button class="b ${b.use_still?'frameActive':needsFrame?'nextAction':''}" aria-pressed="${!!b.use_still}" title="Toggle the selected still as the MiniMax starting frame" onclick="toggleSceneField('use_still')">${b.use_still?'✓ First frame set':'Use as first frame'}</button>`:''}
+    </div>
+    <div class="stillbar"><b>Still</b><button class="b s ${needsFrame&&!b.selected_image&&!busy.length?'nextAction':''}" onclick="genImg(1)">Make still</button><button class="b s" onclick="genImg(4)">×4 takes</button><button class="b s" onclick="$('#upImg').click()">⬆ My own image</button></div>
+    <div class="actions"><button class="b ${ready&&(!b.selected_video||isStale(i))?'p':''}" onclick="genVid('minimax')">🎬 Render this clip (MiniMax)</button></div>
     ${busy.map(j=>`<div class="hint">⏳ ${esc(j.label)}: ${esc(j.message)}</div>`).join('')}`;
 }
 const selImg=guard(async f=>{const b=curBeat();S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',{selected_image:f});curBeat()._view='image';drawMedia();renderBoardIf()});

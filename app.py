@@ -1454,8 +1454,8 @@ def h3_plan(proj, i):
     if not files and not continued and not still:
         if beat.get("selected_image"):
             raise RuntimeError(
-                'On the right, open Prompts → Still image / LTX. Just above Generate still, '
-                'tick “For a new shot, open the MiniMax clip on the selected still”.'
+                'Below the preview, '
+                'click “Use as first frame”.'
             )
         if proj.get("refs"):
             raise RuntimeError(
@@ -1486,7 +1486,7 @@ def job_minimax(pid, bid, seconds):
             raise RuntimeError("scene not found")
         beat = proj["beats"][i]
         if not beat.get("approved"):
-            raise RuntimeError(f"Scene {i + 1} isn't approved yet. Check the dialogue, then tick Approved.")
+            raise RuntimeError(f"Scene {i + 1} isn't approved yet. Check the dialogue, then click Approve scene below the preview.")
         plan = h3_plan(proj, i)
         refs = []
         job["message"] = "Uploading references"
