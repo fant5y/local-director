@@ -243,7 +243,27 @@ button.b:is(.needsApproval,.isApproved,.bulkApproval,.nextAction,.frameActive):h
 .refMeta select{display:block;color:var(--text);margin-top:3px}
 @container (max-width:580px){.refBasics{grid-template-columns:repeat(2,minmax(0,1fr))}.refBasics .refMeta{grid-column:1/-1}}
 @container (max-width:345px){.refBasics,.refBasics:has(.refMeta[hidden]),.refUpload{grid-template-columns:minmax(0,1fr)}}
-[hidden]{display:none!important}</style>
+[hidden]{display:none!important}
+#sizeDialog{width:min(640px,95vw);max-height:92dvh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line2);border-radius:16px;padding:20px;box-shadow:0 18px 70px #0009}
+#sizeDialog::backdrop{background:#03060acf}
+#sizeFields{border:0;padding:0;margin:0;min-width:0}
+#sizeDialog h2{margin:0;font-size:19px}
+#sizeDialog .hint{margin:5px 0}
+#sizeDialog label{min-width:0;flex:1;color:#bdc6da}
+#sizeDialog :is(input,select){display:block;font-size:14px;color:var(--text);margin-top:5px}
+#sizeDialog .sizeLine{display:flex;align-items:end;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#sizeDialog .sizePair,#sizeGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#sizeDialog small{color:#b4bfd4;font-size:12px;font-weight:400}
+#sizeDialog .sizeLine small{margin:8px 0}
+#sizeGrid{max-height:39dvh;overflow:auto;padding:2px;scrollbar-gutter:stable}
+#sizeGrid .b{display:grid;grid-template-columns:30px 1fr;gap:9px;align-items:center;text-align:left;padding:9px 10px}
+#sizeGrid i{justify-self:center;border:1.5px solid currentColor;border-radius:3px;background:#ffffff0b}
+#sizeGrid small{display:block;margin-top:3px;font-variant-numeric:tabular-nums}
+#sizeGrid [aria-pressed=true]{background:#352717;border-color:var(--accent);color:var(--accent)}
+#sizeInfo{color:var(--accent);font-size:13px;margin:6px 0 12px}
+#sizeApply{margin-left:auto}
+@media(max-width:540px){#sizeGrid,#sizeDialog .sizePair{grid-template-columns:1fr}#sizeDialog{padding:14px}}
+</style>
 </head>
 <body>
 <header>
@@ -263,6 +283,30 @@ button.b:is(.needsApproval,.isApproved,.bulkApproval,.nextAction,.frameActive):h
 <div id="drawer"></div>
 <div id="jobs"></div>
 <div id="toast"></div>
+<dialog id="sizeDialog" aria-labelledby="sizeTitle">
+  <form id="sizeForm">
+    <fieldset id="sizeFields">
+      <div class="sizeLine"><h2 id="sizeTitle">Output size</h2><button class="x" type="button" aria-label="Close" onclick="this.closest('dialog').close()">✕</button></div>
+      <div class="hint">Applies to future generations across all projects. Existing files stay unchanged.</div>
+      <div class="sizePair">
+        <label>Output<select id="sizeTarget"></select></label>
+        <label>Preset group<select id="sizeBand"></select></label>
+      </div>
+      <div class="sizeLine"><small id="sizeCurrent"></small><small>≈ rounded ratio · 32 px steps</small></div>
+      <div id="sizeGrid" role="group" aria-label="Resolution presets"></div>
+      <div class="sizeLine">
+        <label>Width<input id="sizeWidth" type="number" step="32" min="32" required></label>
+        <button class="b" type="button" id="sizeSwap" title="Swap width and height" aria-label="Swap width and height">⇄</button>
+        <label>Height<input id="sizeHeight" type="number" step="32" min="32" required></label>
+      </div>
+      <div id="sizeInfo" aria-live="polite"></div>
+      <div class="sizeLine">
+        <button class="b s" type="button" id="sizeReset">Use workflow size</button>
+        <button class="b p" type="submit" id="sizeApply">Save size</button>
+      </div>
+    </fieldset>
+  </form>
+</dialog>
 
 <script>
 const S={project:null,projects:[],jobs:[],status:{},config:null,tab:'story',open:null,wf:{},seenDone:new Set()};
@@ -347,7 +391,7 @@ function renderStory(){
       <div><label>Seconds per video clip</label><select id="f_clip">${[5,6,8,10,12,15].map(v=>`<option ${v==clip?'selected':''}>${v}</option>`).join('')}</select></div>
       <div><label>Dialogue language</label><input id="f_lang" value="${esc(p.language)}"></div>
     </div>
-    <div id="timePreview" class="hint" aria-live="polite"></div>
+    <div class="actions" style="align-items:center"><span id="timePreview" class="hint" aria-live="polite"></span><button class="b s frameActive" onclick="openSizes()">Output size</button></div>
     <div class="row"><div><label>Visual style <small class="mute">(leave empty and the writer chooses what suits the story)</small></label><textarea id="f_style" style="min-height:56px" placeholder="e.g. warm golden-hour light, natural skin tones, calm static camera">${esc(p.style_pref)}</textarea></div>
       <div><label>Extra notes (optional)</label><textarea id="f_notes" style="min-height:56px" placeholder="tone, ending you want, things to avoid…">${esc(p.notes)}</textarea></div></div>
     <div class="actions"><button class="b p" id="planBtn">✨ Break into beats &amp; write scripts</button>
@@ -535,7 +579,7 @@ const mmVideos=b=>b.videos.filter(v=>v.backend==='minimax');
 function isStale(i){return !!P().beats[i]?.clip_start?.stale}
 function frameLabel(b,i){
   if(b.clip_start?.continued)return 'Last frame of scene '+i;
-  return b.clip_start?.still?'Selected still':'References only';
+  return b.clip_start?.still?'Selected image':'Model chooses first frame';
 }
 function renderBoard(){
   const p=P();
@@ -544,6 +588,7 @@ function renderBoard(){
   const mv=p.beats.filter(b=>b.shot_size).length;
   $('#main').innerHTML=`<div class="toolbar2">
     <div class="ttl"><b>${esc(p.title||p.name)}</b><span class="mute">${p.beats.length} scenes · about ${Math.floor(secs/60)}m ${secs%60}s · ${p.beats.filter(b=>b.approved).length} approved · ${p.beats.filter(b=>b.still_ok).length} stills approved · ${p.beats.filter(b=>b.videos.length).length} with video</span></div><div class="sp"></div>
+    <button class="b frameActive" onclick="openSizes()">Output size</button>
     <button class="b" onclick="addScene()">+ Scene</button>
     <details class="menu"><summary class="b">Tools ▾</summary><div class="pop">
       <button onclick="stagingPlan()">🎬 Plan positions and shots${mv?' again':''}</button>
@@ -570,7 +615,7 @@ function renderBoard(){
     const thumb=b.selected_video?`<video src="${media('videos',b.selected_video)}#t=0.1" muted preload="metadata" style="width:100%;height:100%;object-fit:cover"></video>`:b.selected_image?`<img src="${media('images',b.selected_image)}" loading="lazy">`:(b.action||b.legacy_prompt?'not rendered yet':'no script yet');
     return `<div class="scene ${S.open===b.id?'open':''}" onclick="openBeat('${b.id}')"><div class="thumb">${thumb}
       <span class="num">${i+1}${b.clip_start?.continued?' ↳':''}</span><div class="badges">${bj.length?`<span class="badge run">⏳ ${esc(bj[0].kind)}</span>`:''}${isStale(i)?'<span class="badge w">First frame changed</span>':''}${b.approved?'<span class="badge ok">✓ approved</span>':''}${b.still_ok?'<span class="badge ok">still ✓</span>':''}${b.videos.length?`<span class="badge v">🎬 ${b.videos.length}</span>`:''}</div></div>
-      <div class="t"><b>${esc(b.title)}</b><div class="tags">${tagChips(b)}</div><small class="mute">MiniMax · ${frameLabel(b,i)}</small><span>${esc(b.dialogue||b.summary)}</span></div></div>`}).join('')}</div>`;
+      <div class="t"><b>${esc(b.title)}</b><div class="tags">${tagChips(b)}</div><small class="mute">Start · ${frameLabel(b,i)}</small><span>${esc(b.dialogue||b.summary)}</span></div></div>`}).join('')}</div>`;
 }
 const rewriteImages=guard(async()=>{if(!confirm('Rewrite the image prompt of every scene for the image model chosen in Setup? Dialogue, video prompts and the camera stay as they are.'))return;await api(`/api/projects/${P().id}/rewrite-images`,'POST');pollJobs()});
 const splitSpeech=guard(async()=>{if(!confirm('Split every scene whose dialogue is too long for one clip into several scenes? New scenes are added after it. Pictures of the first part are kept.'))return;await api(`/api/projects/${P().id}/split-speech`,'POST');pollJobs()});
@@ -724,11 +769,11 @@ function drawMedia(){
     <div class="stage">${showVid?`<video src="${media('videos',b.selected_video)}" controls></video>`:b.selected_image?`<img src="${media('images',b.selected_image)}">`:'No clip yet'}</div>
     <div class="takes">${b.images.map(f=>`<div class="take ${f===b.selected_image?'sel':''}" onclick="selImg('${f}')"><img src="${media('images',f)}"><button class="x" onclick="event.stopPropagation();delMedia('${f}')">×</button></div>`).join('')}
       ${b.videos.map(v=>`<div class="take ${v.file===b.selected_video?'sel':''}" onclick="selVid('${v.file}')"><video src="${media('videos',v.file)}#t=0.1" muted preload="metadata"></video><em>${v.backend}</em><button class="x" onclick="event.stopPropagation();delMedia('${v.file}')">×</button></div>`).join('')}</div>
-    <label for="clipStart">MiniMax first frame</label>
+    <label for="clipStart">Start this scene from:</label>
     <select id="clipStart" onchange="setFirstFrame(this.value)">
-      <option value="refs" ${!prev&&!start.still?'selected':''}>References only (no fixed first frame)</option>
-      <option value="still" ${start.still?'selected':''} ${b.selected_image?'':'disabled'}>Selected still${b.selected_image?'':' (choose an image first)'}</option>
-      ${i?`<option value="previous" ${prev?'selected':''} ${start.can_continue?'':'disabled'}>Last frame of scene ${i}${start.can_continue?'':' (age change)'}</option>`:''}
+      <option value="refs" ${!prev&&!start.still?'selected':''}>Let the model choose the first frame</option>
+      <option value="still" ${start.still?'selected':''} ${b.selected_image?'':'disabled'}>The selected image${b.selected_image?'':' (choose an image first)'}</option>
+      ${i?`<option value="previous" ${prev?'selected':''} ${start.can_continue?'':'disabled'}>The last frame of scene ${i}${start.can_continue?'':' (age change)'}</option>`:''}
     </select>
     ${prev&&!prev.selected_video?`<div class="hint">Render scene ${i} first.</div>`:''}
     ${isStale(i)?'<div class="warn">The first frame or an earlier linked clip changed. Render again to update this take.</div>':''}
@@ -738,7 +783,7 @@ function drawMedia(){
 
     </div>
     <div class="stillbar"><b>Still</b><button class="b s ${needsFrame&&!b.selected_image&&!busy.length?'nextAction':''}" onclick="genImg(1)">Make still</button><button class="b s" onclick="genImg(4)">×4 takes</button><button class="b s" onclick="$('#upImg').click()">⬆ My own image</button></div>
-    <div class="actions"><button class="b ${ready&&(!b.selected_video||isStale(i))?'p':''}" onclick="genVid('minimax')">🎬 Render this clip (MiniMax)</button></div>
+    <div class="actions"><button class="b ${ready&&(!b.selected_video||isStale(i))?'p':''}" onclick="genVid('minimax')">🎬 Render this clip (MiniMax)</button><button class="b s frameActive" onclick="openSizes()">Output size</button></div>
     ${busy.map(j=>`<div class="hint">⏳ ${esc(j.label)}: ${esc(j.message)}</div>`).join('')}`;
 }
 const selImg=guard(async f=>{const b=curBeat();S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',{selected_image:f});curBeat()._view='image';drawMedia();renderBoardIf();loadPrompt()});
@@ -836,6 +881,116 @@ async function pollJobs(){
 const cancelJob=guard(async id=>{await api(`/api/jobs/${id}/cancel`,'POST');pollJobs()});
 const clearJobs=guard(async()=>{await api('/api/jobs/clear','POST');pollJobs()});
 
+/* Output presets share the same config keys as the manual Setup fields. */
+const sizeTargets={
+  video:{label:'MiniMax video',group:'minimax',prefix:'',field:'m',mp:0.5},
+  qwen:{label:'Qwen image',group:'film',prefix:'',field:'',mp:1},
+  ph3:{label:'P-H3 image',group:'film',prefix:'ph3_',field:'p',mp:4},
+  ideogram:{label:'Ideogram image',group:'film',prefix:'ideogram_',field:'i',mp:1}
+};
+const sizeBands=[0.25,0.375,0.5,0.75,1,1.5,2,3,4,6,8];
+const sizeRatios=[[9,16],[2,3],[3,4],[4,5],[1,1],[5,4],[4,3],[3,2],[16,9],[21,9]];
+const familiarSizes=[[512,512],[640,384],[768,448],[768,512],[832,480],[896,512],
+  [960,544],[1024,576],[1024,768],[1024,1024],[1152,640],[1216,832],[1280,704],
+  [1280,736],[1344,768],[1536,864],[1920,1088],[2048,2048],[2720,1536],[3872,2176]];
+
+function nearestSize(mp,ratio){
+  const blocks=mp*1e6/(32*32);
+  const x=Math.sqrt(blocks*ratio),y=Math.sqrt(blocks/ratio);
+  let best=Infinity, pair;
+  for(let w=Math.max(1,Math.floor(x)-2);w<=Math.ceil(x)+2;w++){
+    for(let h=Math.max(1,Math.floor(y)-2);h<=Math.ceil(y)+2;h++){
+      const score=Math.abs(Math.log(w*h/blocks))+1.6*Math.abs(Math.log(w/h/ratio));
+      if(score<best){best=score;pair=[w*32,h*32]}
+    }
+  }
+  return pair;
+}
+function sizeText(w,h){
+  return w+' × '+h+' · '+(w*h/1e6).toFixed(2)+' MP';
+}
+function ratioText(w,h){
+  const [a,b]=sizeRatios.reduce((best,pair)=>
+    Math.abs(Math.log(w/h/(pair[0]/pair[1])))<Math.abs(Math.log(w/h/(best[0]/best[1])))?pair:best);
+  if(Math.abs(w/h/(a/b)-1)>.035)return (w/h).toFixed(2)+':1';
+  return (w*b===h*a?'':'≈ ')+a+':'+b;
+}
+function openSizes(key='video'){
+  const dialog=$('#sizeDialog');
+  const target=$('#sizeTarget'),band=$('#sizeBand'),grid=$('#sizeGrid');
+  const width=$('#sizeWidth'),height=$('#sizeHeight'),info=$('#sizeInfo'),apply=$('#sizeApply');
+  target.innerHTML=opts(Object.entries(sizeTargets).map(([id,t])=>[id,t.label]),key);
+  function refresh(){
+    const w=width.valueAsNumber,h=height.valueAsNumber;
+    const valid=width.validity.valid&&height.validity.valid;
+    apply.disabled=!valid;
+    info.textContent=valid?ratioText(w,h)+' · '+sizeText(w,h):'Use positive multiples of 32 for both dimensions.';
+    for(const button of grid.children){
+      button.setAttribute('aria-pressed',String(+button.dataset.w===w&&+button.dataset.h===h));
+    }
+  }
+  function choose(w,h){
+    width.value=w;height.value=h;refresh();
+  }
+  function drawSizes(){
+    const mp=+band.value;
+    const sizes=mp?sizeRatios.map(([a,b])=>nearestSize(mp,a/b)):
+      familiarSizes.flatMap(([w,h])=>w===h?[[w,h]]:[[w,h],[h,w]]);
+    grid.replaceChildren();
+    for(const [w,h] of sizes){
+      const button=document.createElement('button');
+      button.type='button';button.className='b';
+      button.dataset.w=w;button.dataset.h=h;
+      const scale=28/Math.max(w,h);
+      button.innerHTML=`<i style="width:${w*scale}px;height:${h*scale}px"></i><span>${ratioText(w,h)}<small>${sizeText(w,h)}</small></span>`;
+      button.onclick=()=>choose(w,h);
+      grid.append(button);
+    }
+    grid.scrollTop=0;
+    refresh();
+  }
+  function loadTarget(){
+    const t=sizeTargets[target.value],config=S.config[t.group];
+    const current=(axis)=>Number($('#c_'+t.field+axis[0])?.value??config[t.prefix+axis]);
+    const w=current('width'),h=current('height');
+    const active=w>0&&h>0;
+    const closest=active?sizeBands.reduce((a,b)=>Math.abs(a-w*h/1e6)<Math.abs(b-w*h/1e6)?a:b):t.mp;
+    band.innerHTML=opts([['0','Common sizes'],...sizeBands.map(n=>[String(n),'≈ '+n+' MP'])],String(closest));
+    $('#sizeCurrent').textContent='Current · '+(active?sizeText(w,h):'Workflow size');
+    $('#sizeReset').hidden=target.value==='qwen';
+    choose(active?w:'',active?h:'');
+    drawSizes();
+    if(!active)info.textContent='Pick a preset or enter both dimensions.';
+  }
+  async function saveSize(w,h){
+    const t=sizeTargets[target.value];
+    const patch={[t.group]:{[t.prefix+'width']:w,[t.prefix+'height']:h}};
+    const form=$('#sizeFields');
+    form.disabled=true;
+    try{
+      S.config=await api('/api/config','PUT',patch);
+      for(const [axis,value] of [['w',w],['h',h]]){
+        const field=$('#c_'+t.field+axis);
+        if(field)field.value=value;
+      }
+      dialog.close();
+      toast2(t.label+' · '+(w?sizeText(w,h):'Workflow size'));
+    }catch(error){info.textContent=error.message}
+    finally{form.disabled=false}
+  }
+  target.onchange=loadTarget;
+  band.onchange=drawSizes;
+  width.oninput=height.oninput=refresh;
+  $('#sizeSwap').onclick=()=>choose(height.value,width.value);
+  $('#sizeReset').onclick=()=>saveSize(0,0);
+  $('#sizeForm').onsubmit=e=>{
+    e.preventDefault();
+    if(!apply.disabled)saveSize(width.valueAsNumber,height.valueAsNumber);
+  };
+  loadTarget();
+  dialog.showModal();
+}
+
 /* ---------- SETUP ---------- */
 const WF=[
  {slot:'image',title:'Image workflow (Qwen-Image 2.1)',roles:[['prompt','Prompt text'],['ref1','Reference image 1'],['ref2','Reference image 2'],['ref3','Reference image 3'],['ref4','Reference image 4'],['width','Width'],['height','Height']]},
@@ -863,9 +1018,14 @@ async function renderSetup(){
     <div class="hint">Keys are stored only on this PC, in data/config.json. Don’t share that file.</div></div>
   <div class="card" data-acc="minimax"><h2>MiniMax video <small>reference-to-video workflow</small></h2><div id="mm">…</div></div>
   <div class="card" data-acc="comfy"><h2>ComfyUI &amp; film settings</h2>
+    <div class="actions">
+      <button class="b s frameActive" onclick="openSizes('qwen')">Qwen size presets</button>
+      <button class="b s frameActive" onclick="openSizes('ph3')">P-H3 size presets</button>
+      <button class="b s frameActive" onclick="openSizes('ideogram')">Ideogram size presets</button>
+    </div>
     <div class="row"><div><label>ComfyUI URL</label><input id="c_curl" value="${esc(c.comfy.url)}"></div>
-      <div><label>Still width</label><input id="c_w" type="number" value="${c.film.width}"></div>
-      <div><label>Still height</label><input id="c_h" type="number" value="${c.film.height}"></div>
+      <div><label>Qwen width</label><input id="c_w" type="number" value="${c.film.width}"></div>
+      <div><label>Qwen height</label><input id="c_h" type="number" value="${c.film.height}"></div>
       <div><label>LTX FPS</label><input id="c_fps" type="number" value="${c.film.fps}"></div></div>
     <label>Image model for the stills</label><select id="c_model"><option value="qwen" ${(c.film.image_model!=='ph3'&&c.film.image_model!=='ideogram')?'selected':''}>Qwen-Image 2.1</option><option value="ph3" ${c.film.image_model==='ph3'?'selected':''}>P-H3 image (MiniMax H3)</option><option value="ideogram" ${c.film.image_model==='ideogram'?'selected':''}>Ideogram (JSON prompt)</option></select>
     <div class="hint">The writer writes each scene’s image prompt for the model you pick here, so choose before you write the scripts. Prompts already written still work with either model.</div>
@@ -889,6 +1049,7 @@ async function renderMinimax(){
     <div class="actions"><input type="file" accept=".json" id="u_mm" style="max-width:320px"><button class="b s" onclick="uploadMm()">Upload a different workflow (API format)</button></div>
     ${m.loras.map(x=>`<label class="check"><input type="checkbox" class="c_lora" value="${esc(x.node)}" ${s.skip_loras.includes(x.node)?'':'checked'}> Apply LoRA: ${esc(x.name)} (strength ${x.strength})</label>`).join('')}
     <label class="check"><input id="c_show" type="checkbox" ${s.show_frame_to_prompt?'checked':''}> Include the pinned first frame in the MiniMax prompt as an extra picture</label>
+    <div class="actions"><button class="b s frameActive" onclick="openSizes('video')">Video size presets</button></div>
     <div class="row"><div><label>Video width (0 = workflow’s own)</label><input id="c_mw" type="number" step="32" value="${s.width}"></div><div><label>Video height (0 = workflow’s own)</label><input id="c_mh" type="number" step="32" value="${s.height}"></div></div>`;
   document.querySelectorAll('#mm input:not([type=file])').forEach(e=>e.onchange=()=>saveConfig());
 }

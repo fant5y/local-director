@@ -1523,7 +1523,7 @@ def h3_plan(proj, i):
         if beat.get("selected_image"):
             raise RuntimeError(
                 'Below the preview, '
-                'choose “Selected still” under MiniMax first frame.'
+                'choose “The selected image” under “Start this scene from:”.'
             )
         if proj.get("refs"):
             raise RuntimeError(
