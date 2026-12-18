@@ -227,23 +227,22 @@ button.b.frameActive{background:#102e42;color:#95dcff;border-color:#4091b8}
 .reviewControl input{accent-color:#147451}
 button.b:is(.needsApproval,.isApproved,.bulkApproval,.nextAction,.frameActive):hover,.reviewControl:hover{filter:brightness(1.12);border-color:currentColor}
 .reviewActions button:focus-visible,.reviewControl:focus-within{outline:2px solid white;outline-offset:3px}
-.refForm{display:grid;gap:12px;margin-top:16px;container-type:inline-size}
-.refForm label,.refMeta label{margin:0;min-width:0}
-.refForm :is(input,select):not([type=checkbox]){margin-top:5px;font-size:14px;color:var(--text);min-width:0}
-.refPair,.refMeta,.refUpload,.refOutfit{display:grid;gap:10px;align-items:end;grid-template-columns:repeat(2,minmax(0,1fr))}
+.refForm{display:grid;gap:8px;margin-top:12px;container-type:inline-size}
+.refForm label{margin:0;min-width:0}
+.refForm :is(input,select){min-width:0;margin-top:4px;color:var(--text);font-size:13px}
+.refBasics,.refMeta,.refUpload{display:grid;gap:8px;align-items:end;grid-template-columns:repeat(2,minmax(0,1fr))}
+.refBasics{grid-template-columns:minmax(0,1.35fr) minmax(0,1.65fr) minmax(0,2fr)}
+.refBasics:has(.refMeta[hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
 .refUpload{grid-template-columns:minmax(0,1fr) auto}
-.refOutfit{grid-template-columns:110px minmax(0,1fr)}
-.refForm input[type=file]{padding:6px;max-width:100%}
-.refForm .check{cursor:pointer;flex-wrap:wrap}
-.refForm .check input{flex:none}
-.refForm .hint{margin:0}
-.refForm button.b{min-height:40px}
-.libitem{max-width:225px}.libitem>.check{margin:2px 0}.libitem .refMeta select{margin:0}.libitem .refMeta{grid-template-columns:1.15fr 1fr}#refToggle{margin-top:12px}
+.refUpload input{padding:5px}
+.refUpload button{min-height:36px}
+.libitem{max-width:225px}.libitem>.check{margin:2px 0}.libitem .refMeta select{margin:0}.libitem .refMeta{grid-template-columns:1.15fr 1fr}
 .libitem,.refMeta select{min-width:0}
 .libitem>img{object-fit:contain;object-position:center;background:#090c12}
 .refMeta{gap:6px}
 .refMeta select{display:block;color:var(--text);margin-top:3px}
-@container (max-width:465px){.refPair,.refUpload,.refOutfit{grid-template-columns:minmax(0,1fr)}}
+@container (max-width:580px){.refBasics{grid-template-columns:repeat(2,minmax(0,1fr))}.refBasics .refMeta{grid-column:1/-1}}
+@container (max-width:345px){.refBasics,.refBasics:has(.refMeta[hidden]),.refUpload{grid-template-columns:minmax(0,1fr)}}
 [hidden]{display:none!important}</style>
 </head>
 <body>
@@ -458,45 +457,31 @@ function refsCard(){
     ${r.kind==='group'?`<input data-r="${r.id}" data-k="members" value="${esc(r.members||'')}" placeholder="names left to right: Maya (woman), Pip (fox), Bolt (robot)" title="Who is in this photo, from left to right">`:''}
     <input data-r="${r.id}" data-k="look" value="${esc(r.look)}" placeholder="appearance, species or materials (optional)">
     ${canWear(r)?bodiesBox(r):''}</div>`).join('')||'<span class="mute">Nothing added yet.</span>'}</div>
-  ${p.refs.length?'<button class="b s" id="refToggle" aria-expanded="false" aria-controls="refForm">+ Add reference</button>':''}
-  <div class="refForm" id="refForm" ${p.refs.length?'hidden':''}>
-    <div class="refPair">
-    <div><label for="r_name">Name as written in the story</label><input id="r_name" placeholder="e.g. Maya Malhotra"></div>
-    <div><label for="r_kind">Type</label><select id="r_kind">${opts(KINDS,'person')}</select></div>
+  <div class="refForm">
+    <div class="refBasics">
+      <label>Name<input id="r_name" placeholder="As in the story"></label>
+      <label>Type<select id="r_kind">${opts(KINDS,'person')}</select></label>
+      ${referenceMeta()}
     </div>
-    <div id="r_mwrap" hidden><label>Subjects in the group, left to right</label><input id="r_members" placeholder="Maya (woman), Pip (fox), Bolt (robot)"></div>
-    ${referenceMeta()}
-    <label>Appearance (optional)<input id="r_look" placeholder="Distinctive features, colours or materials"></label>
-    <label class="check" id="r_sheet_wrap"><input type="checkbox" id="r_sheet"> Reference sheet (one subject, multiple views)</label>
-    <div class="refOutfit" id="r_outfit_wrap">
-      <label>Outfit<select id="r_outfit"><option>A</option><option>B</option><option>C</option><option>D</option><option value="">Any</option></select></label>
-      <label>Full-length outfit photo (optional)<input id="r_outfit_file" type="file" accept="image/png,image/jpeg,image/webp"></label>
-    </div>
+    <label id="r_mwrap" hidden>Group members, left to right<input id="r_members" placeholder="Maya (woman), Pip (fox), Bolt (robot)"></label>
     <div class="refUpload">
-      <label>Reference image<input id="r_file" type="file" accept="image/png,image/jpeg,image/webp"></label>
-      <button class="b p" onclick="addRef()">Add reference</button>
+      <label>Image<input id="r_file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <button class="b p" onclick="addRef()">Add</button>
     </div>
-    <div class="hint" id="r_help"></div>
   </div></div>`;
 }
 function wireRefs(){
-  const toggle=$('#refToggle');
-  if(toggle)toggle.onclick=()=>{
-    const form=$('#refForm');
-    form.hidden=!form.hidden;
-    toggle.setAttribute('aria-expanded',String(!form.hidden));
-    toggle.textContent=form.hidden?'+ Add reference':'− Hide form';
-    if(!form.hidden)$('#r_name').focus();
-  };
-  const rk=$('#r_kind');if(rk){const sh=()=>{
-    const character=isCharacter(rk.value);
-    $('#r_sheet_wrap').hidden=$('#r_outfit_wrap').hidden=$('#r_age').closest('.refMeta').hidden=!character;
-    $('#r_mwrap').hidden=$('#r_members').disabled=rk.value!=='group';
-    $('#r_age').disabled=$('#r_who').disabled=!character;
-    $('#r_help').textContent=character
-      ? 'For another age, add a reference with the same name. You can add more outfit photos on the saved card.'
-      : rk.value==='group'?'List subjects in the order they appear from left to right.':'Use the location name from the story.';
-  };rk.onchange=sh;sh()}
+  const rk=$('#r_kind');
+  if(rk){
+    const showFields=()=>{
+      const character=isCharacter(rk.value);
+      $('#r_age').closest('.refMeta').hidden=!character;
+      $('#r_mwrap').hidden=$('#r_members').disabled=rk.value!=='group';
+      $('#r_age').disabled=$('#r_who').disabled=!character;
+    };
+    rk.onchange=showFields;
+    showFields();
+  }
   document.querySelectorAll('[data-r]').forEach(el=>el.onchange=guard(async()=>{
     S.project=await api(`/api/projects/${P().id}/refs/${el.dataset.r}`,'PATCH',{[el.dataset.k]:el.type==='checkbox'?el.checked:el.value});
     if(el.dataset.k==='kind')renderStory();
@@ -505,12 +490,17 @@ function wireRefs(){
 function selRefs(b){return P().refs.filter(r=>b.refs.includes(r.id)&&r.kind!=='place')}
 function ageJump(a,b){const g=x=>x==='young adult'?'adult':x;return selRefs(b).some(r=>selRefs(a).some(q=>q.name.toLowerCase()===r.name.toLowerCase()&&g(q.age)!==g(r.age)))}
 function toast2(m){const t=$('#toast');t.style.background='#10261c';t.style.borderColor='#235a43';t.style.color='#cdf5e1';t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>{t.style.display='none';t.style=''},4000)}
-const addRef=guard(async()=>{const fd=new FormData();for(const k of ['name','kind','age','who','members','look'])if(!$('#r_'+k).disabled)fd.append(k,$('#r_'+k).value);fd.append('sheet',!$('#r_sheet_wrap').hidden&&$('#r_sheet').checked);const outfit=$('#r_outfit_file').files[0];
-  if(outfit&&isCharacter($('#r_kind').value)){
-    fd.append('outfit_file',outfit);
-    fd.append('outfit',$('#r_outfit').value);
+const addRef=guard(async()=>{
+  const fd=new FormData();
+  for(const key of ['name','kind','age','who','members']){
+    const field=$('#r_'+key);
+    if(!field.disabled)fd.append(key,field.value);
   }
-  const f=$('#r_file').files[0];if(f)fd.append('file',f);S.project=await api(`/api/projects/${P().id}/refs`,'POST',fd);renderStory()});
+  const image=$('#r_file').files[0];
+  if(image)fd.append('file',image);
+  S.project=await api(`/api/projects/${P().id}/refs`,'POST',fd);
+  renderStory();
+});
 const delRef=guard(async id=>{if(!confirm('Remove this reference?'))return;S.project=await api(`/api/projects/${P().id}/refs/${id}`,'DELETE');renderStory()});
 
 /* ---------- STORYBOARD ---------- */

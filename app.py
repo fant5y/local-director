@@ -2281,16 +2281,6 @@ def api_ref_add(pid):
     fn = f"{rid}{ext}"
     load_project(pid)
     info = ref_info(request.form)
-    outfit_file = request.files.get("outfit_file")
-    if outfit_file:
-        if info.get("kind", "person") not in h3.CHARACTER_KINDS:
-            raise ApiError("Choose a character reference for this outfit.")
-        suffix = Path(outfit_file.filename).suffix.lower()
-        if suffix not in IMG_EXT:
-            raise ApiError("Choose a PNG, JPG or WebP outfit photo.")
-        outfit_name = f"{rid}_body{uuid.uuid4().hex[:5]}{suffix}"
-        letter = outfit_letter(request.form.get("outfit"))
-        info["bodies"] = [{"file": outfit_name, "outfit": letter}]
     folder = media_dir(pid, "refs")
 
     def add(p):
@@ -2298,8 +2288,6 @@ def api_ref_add(pid):
                           "look": "", **info})
         assign_refs(p)
     f.save(folder / fn)
-    if outfit_file:
-        outfit_file.save(folder / outfit_name)
     update_project(pid, add)
     return jsonify(load_project(pid))
 
