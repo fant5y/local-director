@@ -1446,7 +1446,19 @@ def h3_plan(proj, i):
     if not continued and beat.get("use_still") and beat.get("selected_image"):
         still = beat["selected_image"]
     if not files and not continued and not still:
-        raise RuntimeError("Open the scene and click the characters (or place) that should be in it.")
+        if beat.get("selected_image"):
+            raise RuntimeError(
+                'On the right, open Prompts → Still image / LTX. Just above Generate still, '
+                'tick “For a new shot, open the MiniMax clip on the selected still”.'
+            )
+        if proj.get("refs"):
+            raise RuntimeError(
+                'Below Render this clip (MiniMax), click a character or place thumbnail.'
+            )
+        raise RuntimeError(
+            'Go to Story → Headshot & scene references and add a photo. '
+            'Then return to this scene and click its thumbnail below Render this clip (MiniMax).'
+        )
     show = cfg()["minimax"].get("show_frame_to_prompt", True)
     frame_pic = len(files) + 1 if (continued or still) and show else None
     if len(files) + bool(frame_pic) > 9:
