@@ -487,8 +487,6 @@ function wireRefs(){
     if(el.dataset.k==='kind')renderStory();
   }));
 }
-function selRefs(b){return P().refs.filter(r=>b.refs.includes(r.id)&&r.kind!=='place')}
-function ageJump(a,b){const g=x=>x==='young adult'?'adult':x;return selRefs(b).some(r=>selRefs(a).some(q=>q.name.toLowerCase()===r.name.toLowerCase()&&g(q.age)!==g(r.age)))}
 function toast2(m){const t=$('#toast');t.style.background='#10261c';t.style.borderColor='#235a43';t.style.color='#cdf5e1';t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>{t.style.display='none';t.style=''},4000)}
 const addRef=guard(async()=>{
   const fd=new FormData();
@@ -506,10 +504,10 @@ const delRef=guard(async id=>{if(!confirm('Remove this reference?'))return;S.pro
 /* ---------- STORYBOARD ---------- */
 function beatJobs(bid){return S.jobs.filter(j=>j.bid===bid&&(j.status==='queued'||j.status==='running'))}
 const mmVideos=b=>b.videos.filter(v=>v.backend==='minimax');
-function isStale(i){
-  const b=P().beats[i];if(i===0||b.link!=='continue'||!b.selected_video||ageJump(P().beats[i-1],b))return false;
-  const v=b.videos.find(x=>x.file===b.selected_video);
-  return !!(v&&v.backend==='minimax'&&v.continued_from!==P().beats[i-1].selected_video);
+function isStale(i){return !!P().beats[i]?.clip_start?.stale}
+function frameLabel(b,i){
+  if(b.clip_start?.continued)return 'Last frame of scene '+i;
+  return b.clip_start?.still?'Selected still':'References only';
 }
 function renderBoard(){
   const p=P();
@@ -525,33 +523,66 @@ function renderBoard(){
       <button onclick="splitSpeech()">✂ Split long dialogue into more scenes</button>
       ${unwritten?`<button onclick="writeMissing()">✍ Write missing scripts (${unwritten})</button>`:''}
       <hr><button onclick="nextStill()">▶ Make the next still (one at a time, you approve each)</button>
-      <button onclick="imagesAll()">🖼 Make stills for scenes without one</button>
-      <button onclick="refsOnly()">All scenes: start from references only</button>
+      <button onclick="imagesAll()">Generate missing still images</button>
       <hr><button onclick="exportAll()">Save storyboard files to a folder</button>
       ${p.editor_export?`<a href="/editor-export/${p.id}">⬇ Download the last editor export (${esc(p.editor_export.created)})</a>`:''}
     </div></details>
     <button class="b ${p.beats.every(b=>b.approved)?'isApproved':'bulkApproval'}" onclick="approveAll()" ${p.beats.every(b=>b.approved)?'disabled':''}>${p.beats.every(b=>b.approved)?'✓ All scenes approved':'Approve all scenes'}</button>
     <button class="b" onclick="editorExport()">⬇ Export for editor</button>
     <button class="b" onclick="joinFilm()">Join film</button>
-    <button class="b ${p.beats.every(b=>b.approved)&&p.beats.some(b=>!b.selected_video)?'p':''}" onclick="renderRemaining()">🎬 Render remaining</button></div>
+    ${p.beats.some(b=>!mmVideos(b).length)?`<button class="b ${p.beats.every(b=>b.approved)&&!p.beats.some((b,i)=>isStale(i))?'p':''}" onclick="renderRemaining()">Render missing MiniMax clips</button>`:''}</div>
+  ${p.beats.length>1?`<div class="actions">
+    <button class="b s frameActive" onclick="setClipLinks('continue')">Start each clip on the previous clip’s last frame</button>
+    <button class="b s" onclick="setClipLinks('new_shot')">Start clips independently</button>
+  </div>`:''}
+  ${p.beats.some((b,i)=>isStale(i))?`<div class="actions"><button class="b needsApproval" onclick="renderRemaining(true)">Render missing &amp; outdated MiniMax clips (${p.beats.filter(b=>b.clip_start?.needs_render).length})</button></div>`:''}
   ${p.film?`<div class="card" data-acc="film"><h2>Finished film <small>${p.film.clips} clips · ${esc(p.film.created)}</small></h2><video controls style="width:100%;max-height:60vh;background:#000" src="/film/${p.id}?t=${encodeURIComponent(p.film.created)}"></video><div class="actions"><a class="b" style="color:var(--accent)" href="/film/${p.id}" download="${esc(p.id)}.mp4">Download film.mp4</a></div></div>`:''}
   <div class="grid">${p.beats.map((b,i)=>{
     const bj=beatJobs(b.id);
     const thumb=b.selected_video?`<video src="${media('videos',b.selected_video)}#t=0.1" muted preload="metadata" style="width:100%;height:100%;object-fit:cover"></video>`:b.selected_image?`<img src="${media('images',b.selected_image)}" loading="lazy">`:(b.action||b.legacy_prompt?'not rendered yet':'no script yet');
     return `<div class="scene ${S.open===b.id?'open':''}" onclick="openBeat('${b.id}')"><div class="thumb">${thumb}
-      <span class="num">${i+1}${b.link==='continue'&&i?' ↳':''}</span><div class="badges">${bj.length?`<span class="badge run">⏳ ${esc(bj[0].kind)}</span>`:''}${isStale(i)?'<span class="badge w">previous changed</span>':''}${b.approved?'<span class="badge ok">✓ approved</span>':''}${b.still_ok?'<span class="badge ok">still ✓</span>':''}${b.videos.length?`<span class="badge v">🎬 ${b.videos.length}</span>`:''}</div></div>
-      <div class="t"><b>${esc(b.title)}</b><div class="tags">${tagChips(b)}</div><span>${esc(b.dialogue||b.summary)}</span></div></div>`}).join('')}</div>`;
+      <span class="num">${i+1}${b.clip_start?.continued?' ↳':''}</span><div class="badges">${bj.length?`<span class="badge run">⏳ ${esc(bj[0].kind)}</span>`:''}${isStale(i)?'<span class="badge w">First frame changed</span>':''}${b.approved?'<span class="badge ok">✓ approved</span>':''}${b.still_ok?'<span class="badge ok">still ✓</span>':''}${b.videos.length?`<span class="badge v">🎬 ${b.videos.length}</span>`:''}</div></div>
+      <div class="t"><b>${esc(b.title)}</b><div class="tags">${tagChips(b)}</div><small class="mute">MiniMax · ${frameLabel(b,i)}</small><span>${esc(b.dialogue||b.summary)}</span></div></div>`}).join('')}</div>`;
 }
 const rewriteImages=guard(async()=>{if(!confirm('Rewrite the image prompt of every scene for the image model chosen in Setup? Dialogue, video prompts and the camera stay as they are.'))return;await api(`/api/projects/${P().id}/rewrite-images`,'POST');pollJobs()});
 const splitSpeech=guard(async()=>{if(!confirm('Split every scene whose dialogue is too long for one clip into several scenes? New scenes are added after it. Pictures of the first part are kept.'))return;await api(`/api/projects/${P().id}/split-speech`,'POST');pollJobs()});
 const writeMissing=guard(async()=>{await api(`/api/projects/${P().id}/write-missing`,'POST');pollJobs()});
 const approveAll=guard(async()=>{if(!confirm('Approve every scene? Read the dialogue first.'))return;S.project=await api(`/api/projects/${P().id}/approve-all`,'POST');renderBoard();if(S.open){drawFields();drawMedia()}});
-const renderRemaining=guard(async()=>{const r=await api(`/api/projects/${P().id}/render-remaining`,'POST');toast2(r.length?`Queued ${r.length} clips. They render one at a time, in order.`:'Every scene already has a MiniMax clip.');pollJobs()});
+const renderRemaining=guard(async(includeChanged=false)=>{
+  const scenes=P().beats.flatMap((b,i)=>(includeChanged?b.clip_start?.needs_render:!mmVideos(b).length)?[i+1]:[]);
+  if(!scenes.length)return toast2('No missing MiniMax clips.');
+  if(includeChanged&&!confirm('Render scenes '+scenes.join(', ')+' in order? New takes will be selected. Existing takes will be kept.'))return;
+  const r=await api(`/api/projects/${P().id}/render-remaining`,'POST',{include_changed:includeChanged});
+  toast2(r.length?`Queued ${r.length} clips in scene order.`:'No additional clips to queue.');
+  pollJobs();
+});
 const joinFilm=guard(async()=>{await api(`/api/projects/${P().id}/join`,'POST');pollJobs()});
 const addScene=guard(async()=>{S.project=await api(`/api/projects/${P().id}/beats`,'POST',{});renderBoard()});
 const imagesAll=guard(async()=>{const r=await api(`/api/projects/${P().id}/images-all`,'POST',{only_missing:true});toast2(r.length?`Queued ${r.length} image jobs.`:'Every scene already has an image.');pollJobs()});
 const stillsFrom=guard(async()=>{const n=P().beats.length-P().beats.indexOf(curBeat());if(!confirm(`Make a new still for ${n} scene(s), in order? Old stills are kept.`))return;if(document.activeElement)document.activeElement.blur();await new Promise(r=>setTimeout(r,250));const r=await api(`/api/projects/${P().id}/images-all`,'POST',{from:S.open});toast2(`Queued ${r.length} stills.`);pollJobs()});
-const refsOnly=guard(async()=>{if(!confirm('Set every scene to start from references only (no previous last frame)?'))return;S.project=await api(`/api/projects/${P().id}/link-all`,'POST',{mode:'new_shot'});renderBoard()});
+const setClipLinks=guard(async mode=>{
+  const link=mode==='continue';
+  const skip=P().beats.flatMap((b,i)=>i&&!b.clip_start?.can_continue?[i+1]:[]);
+  const note=link?'Start each clip after scene 1 on the previous clip’s last frame?'+(skip.length?' Age changes keep scenes '+skip.join(', ')+' independent.':'')
+    :'Start each clip independently using its own starting image or references?';
+  if(!confirm(note+' Existing videos stay unchanged until you render.'))return;
+  S.project=await api(`/api/projects/${P().id}/link-all`,'POST',{mode});
+  renderBoard();
+  if(S.open){drawFields();drawMedia()}
+});
+const setFirstFrame=guard(async mode=>{
+  const b=curBeat();
+  $('#clipStart').disabled=true;
+  const patch={link:mode==='previous'?'continue':'new_shot',use_still:mode==='still'};
+  try{
+    S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',patch);
+    renderBoardIf();
+    loadPrompt();
+  }finally{
+    const panel=$('#dMedia');
+    if(panel){panel.dataset.sig='';drawMedia()}
+  }
+});
 const exportAll=guard(async()=>{const r=await api(`/api/projects/${P().id}/export`,'POST');await api(`/api/projects/${P().id}/open-folder`,'POST',{export:true});toast2(`Exported ${r.videos} clips + storyboard to ${r.path}`)});
 
 /* ---------- SCENE DRAWER ---------- */
@@ -583,7 +614,7 @@ function drawFields(){
       <label class="check reviewControl"><input type="checkbox" data-f="approved" ${b.approved?'checked':''}> Scene approved for rendering</label>
       <label>Title</label><input data-f="title" value="${esc(b.title)}">
       <label>What happens</label><textarea data-f="summary">${esc(b.summary)}</textarea>
-      <div class="row"><div><label>Start of this clip</label><select data-f="link" ${i?'':'disabled'}><option value="new_shot" ${b.link!=='continue'||!i?'selected':''}>New shot (references only)</option><option value="continue" ${b.link==='continue'&&i?'selected':''}>Continue from previous last frame</option></select></div>
+      <div class="row">
         <div><label>Location</label><input data-f="location" value="${esc(b.location)}"></div>
         <div><label>Clip length</label><select data-f="seconds"><option value="" ${b.seconds?'':'selected'}>Default (${P().clip_seconds} s)</option>${ST_SECS.map(v=>`<option value="${v}" ${+b.seconds===v?'selected':''}>${v} s</option>`).join('')}</select></div></div>
       ${(()=>{const w=(b.dialogue||'').split('\n').map(l=>l.includes(':')?l.split(':').slice(1).join(':'):l).join(' ').split(/\s+/).filter(Boolean).length,need=Math.round(w/2.2),have=beatSecs(b);return need>have+1?`<div class="warn">The dialogue takes about ${need} s to say, but this clip is ${have} s. Make the clip longer or split the scene (Tools, Split long dialogue).</div>`:(w?`<div class="hint">Dialogue is about ${need} s of speech.</div>`:'')})()}</div></details>
@@ -606,8 +637,8 @@ function drawFields(){
       <label>Image prompt <button class="b s" onclick="copyP('image_prompt')">copy</button></label><textarea data-f="image_prompt" style="min-height:100px">${esc(b.image_prompt)}</textarea>
       <details id="sBox" ontoggle="if(this.open)loadStill()"><summary>Exactly what the still image model receives (${imgModelName()})</summary><div id="sPics" class="hint"></div><pre class="prompt" id="sPrompt" style="white-space:pre-wrap">…</pre><button class="b s" onclick="loadStill()">↻ Refresh</button></details>
       <label>LTX video prompt</label><textarea data-f="video_prompt">${esc(b.video_prompt)}</textarea>
-      <label class="check"><input type="checkbox" data-f="still_follow" ${i&&b.still_follow!==false?'checked':''} ${i?'':'disabled'}> Still follows the previous scene’s still (untick when the place or time changes)</label>
-      <label class="check reviewControl"><input type="checkbox" data-f="use_still" ${b.use_still?'checked':''}> For a new shot, open the MiniMax clip on the selected still</label>
+      <label class="check"><input type="checkbox" data-f="still_follow" ${i&&b.still_follow!==false?'checked':''} ${i?'':'disabled'}> Use the previous still as a reference when generating this image</label>
+
       <div class="actions"><button class="b s" onclick="genImg(1)">Generate still</button><button class="b s" onclick="genImg(4)">×4 takes</button><button class="b s" onclick="$('#upImg').click()">⬆ Upload my own start image</button><input type="file" id="upImg" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="uploadImg(this)"><button class="b s" onclick="stillsFrom()">Redo stills from this scene onward</button><button class="b s" onclick="genVid('ltx')">LTX video from still</button></div>
 </details></div></details>
    </div></div>`;
@@ -649,39 +680,43 @@ function drawMedia(){
   const i=P().beats.indexOf(b);
   const showVid=b.selected_video&&b._view!=='image';
   const busy=beatJobs(b.id);
-  const prev=i&&b.link==='continue'&&!ageJump(P().beats[i-1],b)?P().beats[i-1]:null;
-  const needsFrame=!prev&&!b.refs.length&&!(b.selected_image&&b.use_still);
+  const start=b.clip_start||{};
+  const prev=start.continued?P().beats[i-1]:null;
+  const needsFrame=!prev&&!b.refs.length&&!start.still;
   const ready=b.approved&&!needsFrame&&(!prev||prev.selected_video)&&!busy.length;
-  for(const key of ['approved','use_still']){
-    const input=$('#drawer [data-f="'+key+'"]');
-    if(!input)continue;
-    input.checked=!!b[key];
-    input.parentElement.className='check reviewControl '+(key==='approved'
-      ? b.approved?'isApproved':'needsApproval'
-      : needsFrame&&b.selected_image?'nextAction':'');
+  const approval=$('#drawer [data-f="approved"]');
+  if(approval){
+    approval.checked=!!b.approved;
+    approval.parentElement.className='check reviewControl '+(b.approved?'isApproved':'needsApproval');
   }
-  const sig=JSON.stringify([b.approved,b.use_still,!!prev,b.still_ok,b.id,showVid,b.selected_video,b.selected_image,b.images,b.videos.map(v=>v.file),b.link,b.refs,isStale(i),busy.map(j=>j.message),i&&P().beats[i-1].selected_video]);
+  const sig=JSON.stringify([b.approved,b.use_still,start.can_continue,i,!!prev,b.still_ok,b.id,showVid,b.selected_video,b.selected_image,b.images,b.videos.map(v=>v.file),b.link,b.refs,isStale(i),busy.map(j=>j.message),i&&P().beats[i-1].selected_video]);
   if($('#dMedia').dataset.sig===sig)return;
   $('#dMedia').dataset.sig=sig;
   $('#dMedia').innerHTML=`
     <div class="stage">${showVid?`<video src="${media('videos',b.selected_video)}" controls></video>`:b.selected_image?`<img src="${media('images',b.selected_image)}">`:'No clip yet'}</div>
     <div class="takes">${b.images.map(f=>`<div class="take ${f===b.selected_image?'sel':''}" onclick="selImg('${f}')"><img src="${media('images',f)}"><button class="x" onclick="event.stopPropagation();delMedia('${f}')">×</button></div>`).join('')}
       ${b.videos.map(v=>`<div class="take ${v.file===b.selected_video?'sel':''}" onclick="selVid('${v.file}')"><video src="${media('videos',v.file)}#t=0.1" muted preload="metadata"></video><em>${v.backend}</em><button class="x" onclick="event.stopPropagation();delMedia('${v.file}')">×</button></div>`).join('')}</div>
-    ${isStale(i)?'<div class="warn">The previous scene now uses a different clip. Re-render this one so the join stays smooth.</div>':''}
-    ${prev?`<div class="hint">Starts from the last frame of scene ${i}${prev.selected_video?'':' — render that first'}.</div>`:''}
+    <label for="clipStart">MiniMax first frame</label>
+    <select id="clipStart" onchange="setFirstFrame(this.value)">
+      <option value="refs" ${!prev&&!start.still?'selected':''}>References only (no fixed first frame)</option>
+      <option value="still" ${start.still?'selected':''} ${b.selected_image?'':'disabled'}>Selected still${b.selected_image?'':' (choose an image first)'}</option>
+      ${i?`<option value="previous" ${prev?'selected':''} ${start.can_continue?'':'disabled'}>Last frame of scene ${i}${start.can_continue?'':' (age change)'}</option>`:''}
+    </select>
+    ${prev&&!prev.selected_video?`<div class="hint">Render scene ${i} first.</div>`:''}
+    ${isStale(i)?'<div class="warn">The first frame or an earlier linked clip changed. Render again to update this take.</div>':''}
     <div class="reviewActions">
       <button class="b ${b.approved?'isApproved':'needsApproval'}" aria-pressed="${!!b.approved}" title="${b.approved?'Undo scene approval':'Approve the script for video rendering'}" onclick="toggleSceneField('approved')">${b.approved?'✓ Scene approved':'Approve scene'}</button>
       ${b.selected_image?`<button class="b ${b.still_ok?'isApproved':'needsApproval'}" aria-pressed="${!!b.still_ok}" title="${b.still_ok?'Undo still approval':'Mark this still as reviewed (optional for MiniMax)'}" onclick="approveStill()">${b.still_ok?'✓ Still approved':'Approve still'}</button>`:''}
-      ${b.selected_image&&!prev?`<button class="b ${b.use_still?'frameActive':needsFrame?'nextAction':''}" aria-pressed="${!!b.use_still}" title="Toggle the selected still as the MiniMax starting frame" onclick="toggleSceneField('use_still')">${b.use_still?'✓ First frame set':'Use as first frame'}</button>`:''}
+
     </div>
     <div class="stillbar"><b>Still</b><button class="b s ${needsFrame&&!b.selected_image&&!busy.length?'nextAction':''}" onclick="genImg(1)">Make still</button><button class="b s" onclick="genImg(4)">×4 takes</button><button class="b s" onclick="$('#upImg').click()">⬆ My own image</button></div>
     <div class="actions"><button class="b ${ready&&(!b.selected_video||isStale(i))?'p':''}" onclick="genVid('minimax')">🎬 Render this clip (MiniMax)</button></div>
     ${busy.map(j=>`<div class="hint">⏳ ${esc(j.label)}: ${esc(j.message)}</div>`).join('')}`;
 }
-const selImg=guard(async f=>{const b=curBeat();S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',{selected_image:f});curBeat()._view='image';drawMedia();renderBoardIf()});
+const selImg=guard(async f=>{const b=curBeat();S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',{selected_image:f});curBeat()._view='image';drawMedia();renderBoardIf();loadPrompt()});
 const selVid=guard(async f=>{const b=curBeat();S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',{selected_video:f});drawMedia();renderBoardIf()});
-const delMedia=guard(async f=>{if(!confirm('Delete this file?'))return;S.project=await api(`/api/projects/${P().id}/beats/${S.open}/media`,'DELETE',{file:f});drawMedia();renderBoardIf()});
-const uploadImg=guard(async inp=>{const f=inp.files[0];if(!f)return;const fd=new FormData();fd.append('file',f);S.project=await api(`/api/projects/${P().id}/beats/${S.open}/upload-image`,'POST',fd);inp.value='';toast2('Image added. This clip will now open on it.');openBeat(S.open)});
+const delMedia=guard(async f=>{if(!confirm('Delete this file?'))return;S.project=await api(`/api/projects/${P().id}/beats/${S.open}/media`,'DELETE',{file:f});drawMedia();renderBoardIf();loadPrompt()});
+const uploadImg=guard(async inp=>{const f=inp.files[0];if(!f)return;const fd=new FormData();fd.append('file',f);S.project=await api(`/api/projects/${P().id}/beats/${S.open}/upload-image`,'POST',fd);inp.value='';toast2('Image added. This clip will now open on it.');renderBoardIf();openBeat(S.open)});
 const approveStill=guard(async()=>{const b=curBeat();const on=!b.still_ok;S.project=await api(`/api/projects/${P().id}/beats/${b.id}`,'PATCH',{still_ok:on});drawMedia();renderBoardIf();if(on){const nx=P().beats.findIndex(x=>!x.still_ok);toast2(nx>=0?`Still approved. Next: scene ${nx+1}. Use Tools, “Make the next still”.`:'Every still is approved. Now render the clips.')}});
 const nextStill=guard(async()=>{const r=await api(`/api/projects/${P().id}/next-still`,'POST',{});toast2(`Making the still for scene ${r.scene}. Open it when it finishes, then approve it.`);pollJobs();openBeat(P().beats[r.scene-1].id)});
 const genImg=guard(async n=>{await api(`/api/projects/${P().id}/beats/${S.open}/image`,'POST',{count:n});pollJobs()});
@@ -825,7 +860,7 @@ async function renderMinimax(){
   $('#mm').innerHTML=`<div>Using <b>${esc(m.source)}</b>. The app sets the prompt, headshots, clip length, seed and the pinned last frame, and skips the workflow’s own prompt upsampler.</div>
     <div class="actions"><input type="file" accept=".json" id="u_mm" style="max-width:320px"><button class="b s" onclick="uploadMm()">Upload a different workflow (API format)</button></div>
     ${m.loras.map(x=>`<label class="check"><input type="checkbox" class="c_lora" value="${esc(x.node)}" ${s.skip_loras.includes(x.node)?'':'checked'}> Apply LoRA: ${esc(x.name)} (strength ${x.strength})</label>`).join('')}
-    <label class="check"><input id="c_show" type="checkbox" ${s.show_frame_to_prompt?'checked':''}> Also give the last frame to the prompt as a picture (it is always pinned as frame 1)</label>
+    <label class="check"><input id="c_show" type="checkbox" ${s.show_frame_to_prompt?'checked':''}> Include the pinned first frame in the MiniMax prompt as an extra picture</label>
     <div class="row"><div><label>Video width (0 = workflow’s own)</label><input id="c_mw" type="number" step="32" value="${s.width}"></div><div><label>Video height (0 = workflow’s own)</label><input id="c_mh" type="number" step="32" value="${s.height}"></div></div>`;
   document.querySelectorAll('#mm input:not([type=file])').forEach(e=>e.onchange=()=>saveConfig());
 }

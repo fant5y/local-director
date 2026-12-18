@@ -1078,10 +1078,10 @@ def job_plan(pid):
                 location=str(b.get("location", "")), wardrobe=str(b.get("wardrobe", "")),
                 outfits=writer.clean_outfits(writer.outfit_options(proj), b.get("outfits")),
                 scene_card={k: str(v) for k, v in card.items()},
-                link="new_shot"))
+                link="continue" if i and b.get("link") == "continue" else "new_shot"))
         for nb in beats:
             if nb["outfits"]:
-                nb["wardrobe"] = writer.compose_wardrobe(proj.get("costumes"), nb["outfits"])  # references only by default; the user opts in to "continue" per scene
+                nb["wardrobe"] = writer.compose_wardrobe(proj.get("costumes"), nb["outfits"])
 
         for i in range(1, len(beats)):
             if h3.age_changed({}, beats[i - 1], beats[i]):
@@ -1467,6 +1467,43 @@ def h3_workflow():
     raise RuntimeError("Upload your MiniMax reference-to-video workflow in Setup.")
 
 
+def clip_start(proj, i):
+    """Resolve the same first-frame choice for preview, batch planning and rendering."""
+    beats = proj["beats"]
+    beat = beats[i]
+    can_continue = i > 0 and not h3.age_changed(proj, beats[i - 1], beat)
+    continued = can_continue and beat.get("link") == "continue"
+    still = beat.get("selected_image") if not continued and beat.get("use_still") else None
+    return {"can_continue": can_continue, "continued": continued, "still": still,
+            "prev_video": beats[i - 1].get("selected_video") if continued else None}
+
+
+def clip_states(proj):
+    """Propagate changed starts only along connected MiniMax clips."""
+    states = []
+    for i, beat in enumerate(proj["beats"]):
+        start = clip_start(proj, i)
+        takes = [v for v in beat["videos"] if v["backend"] == "minimax"]
+        take = next((v for v in takes if v["file"] == beat.get("selected_video")), None)
+        stale = False
+        if take:
+            stale = (take.get("continued_from") != start["prev_video"]
+                     or bool(take.get("pinned")) != bool(start["continued"] or start["still"])
+                     or take.get("start_image", start["still"]) != start["still"])
+            if start["continued"]:
+                stale = stale or not start["prev_video"] or states[-1]["needs_render"]
+        states.append({**start, "stale": stale, "needs_render": stale or not takes})
+    return states
+
+
+def project_view(pid):
+    """Expose computed start states without saving them in the project."""
+    proj = load_project(pid)
+    for beat, state in zip(proj["beats"], clip_states(proj)):
+        beat["clip_start"] = state
+    return proj
+
+
 def h3_plan(proj, i):
     """Work out references, the pinned frame source and the prompt for scene i."""
     beat = proj["beats"][i]
@@ -1476,16 +1513,13 @@ def h3_plan(proj, i):
         if sum(h3.same_person(r["name"], x["name"]) and r["name"].lower() == x["name"].lower() for x in people) > 1:
             raise RuntimeError(f"Two photos of {r['name']} are ticked in this scene. Keep only one.")
     files = h3.member_files(members)
-    continued = beat.get("link") == "continue" and i > 0 and not h3.age_changed(proj, proj["beats"][i - 1], beat)
-    prev_video = proj["beats"][i - 1].get("selected_video") if continued else None
-    still = None
-    if not continued and beat.get("use_still") and beat.get("selected_image"):
-        still = beat["selected_image"]
+    start = clip_start(proj, i)
+    continued, prev_video, still = start["continued"], start["prev_video"], start["still"]
     if not files and not continued and not still:
         if beat.get("selected_image"):
             raise RuntimeError(
                 'Below the preview, '
-                'click “Use as first frame”.'
+                'choose “Selected still” under MiniMax first frame.'
             )
         if proj.get("refs"):
             raise RuntimeError(
@@ -1500,7 +1534,7 @@ def h3_plan(proj, i):
     if len(files) + bool(frame_pic) > 9:
         raise RuntimeError("MiniMax takes at most 9 pictures. Untick some references in this scene.")
     prompt = (beat.get("prompt_override") or "").strip() or \
-        h3.compose_prompt(proj, beat, members, bool(continued or still), frame_pic)
+        h3.compose_prompt(proj, beat, members, continued, frame_pic)
     missing = [n for n in beat.get("characters", [])
                if not any(h3.same_person(str(n), r["name"]) for r in people)]
     warning = f"No photo is ticked for: {', '.join(map(str, missing))}." if missing else ""
@@ -1508,8 +1542,10 @@ def h3_plan(proj, i):
             "prev_video": prev_video, "still": still, "frame_pic": frame_pic, "prompt": prompt, "warning": warning}
 
 
-def job_minimax(pid, bid, seconds):
+def job_minimax(pid, bid, seconds, predecessor=None):
     def run(job):
+        if predecessor and predecessor["status"] != "done":
+            raise RuntimeError("The previous clip did not finish. Retry it before continuing.")
         proj = load_project(pid)
         i = next((k for k, b in enumerate(proj["beats"]) if b["id"] == bid), None)
         if i is None:
@@ -1557,7 +1593,7 @@ def job_minimax(pid, bid, seconds):
         def add(p):
             b = find_beat(p, bid)
             b["videos"].append({"file": name, "backend": "minimax", "seconds": seconds, "created": now(),
-                                "continued_from": plan["prev_video"], "pinned": bool(first),
+                                "continued_from": plan["prev_video"], "pinned": bool(first), "start_image": plan["still"],
                                 "prompt": plan["prompt"]})
             b["selected_video"] = name
         update_project(pid, add)
@@ -1773,7 +1809,7 @@ def api_project(pid):
             if "characters" in body or "locations" in body:
                 assign_refs(p)
         update_project(pid, setp)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/rewrite-images", methods=["POST"])
@@ -1807,7 +1843,7 @@ def api_approve_all(pid):
             if b.get("action") or b.get("prompt_override") or b.get("legacy_prompt"):
                 b["approved"] = True
     update_project(pid, op)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/beats/<bid>/h3-prompt")
@@ -1826,16 +1862,27 @@ def api_h3_prompt(pid, bid):
 @app.route("/api/projects/<pid>/render-remaining", methods=["POST"])
 def api_render_remaining(pid):
     proj = load_project(pid)
-    todo = [(i, b) for i, b in enumerate(proj["beats"]) if not any(v["backend"] == "minimax" for v in b["videos"])]
+    include_changed = (request.get_json(silent=True) or {}).get("include_changed") is True
+    states = clip_states(proj)
+    todo = [(i, b) for i, b in enumerate(proj["beats"])
+            if states[i]["needs_render"] and (include_changed or not states[i]["stale"])]
+    if not include_changed and any(states[i]["continued"] and states[i - 1]["stale"] for i, _ in todo):
+        raise ApiError("A previous clip needs a new first frame. Use Render missing & outdated MiniMax clips.")
     waiting = [i + 1 for i, b in todo if not b.get("approved")]
     if waiting:
         raise ApiError(f"Approve these scenes first: {', '.join(map(str, waiting))}")
     busy = {j["bid"] for j in list(JOBS.values())
             if j["pid"] == pid and j["kind"] == "video" and j["status"] in ("queued", "running")}
-    jobs = [job_public(submit("comfy", "video", f"Scene {i + 1} (MiniMax)",
-                              job_minimax(pid, b["id"], writer.beat_seconds(proj, b)), pid, b["id"]))
-            for i, b in todo if b["id"] not in busy]
-    return jsonify(jobs)
+    if include_changed and busy:
+        raise ApiError("Wait for the current video jobs to finish before rebuilding linked clips.")
+    queued = {}
+    for i, b in todo:
+        if b["id"] in busy:
+            continue
+        predecessor = queued.get(i - 1) if states[i]["continued"] else None
+        run = job_minimax(pid, b["id"], writer.beat_seconds(proj, b), predecessor)
+        queued[i] = submit("comfy", "video", f"Scene {i + 1} (MiniMax)", run, pid, b["id"])
+    return jsonify([job_public(j) for j in queued.values()])
 
 
 @app.route("/api/projects/<pid>/join", methods=["POST"])
@@ -1962,7 +2009,7 @@ def api_sets(pid):
     def op(p):
         p["sets"] = parsed
     update_project(pid, op)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/costumes", methods=["PUT"])
@@ -1973,7 +2020,7 @@ def api_costumes(pid):
         p["costumes"] = parsed
         apply_costumes(p)
     update_project(pid, op)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/plan", methods=["POST"])
@@ -1999,7 +2046,7 @@ def api_beat_add(pid):
         pos = next((i + 1 for i, x in enumerate(p["beats"]) if x["id"] == idx), len(p["beats"]))
         p["beats"].insert(pos, b)
     update_project(pid, add)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/beats/<bid>/add-shot", methods=["POST"])
@@ -2021,7 +2068,7 @@ def api_add_shot(pid, bid):
         p["beats"].insert(k + 1, nb)
         new["id"] = nb["id"]
     update_project(pid, op)
-    out = load_project(pid)
+    out = project_view(pid)
     out["_new_beat"] = new.get("id")
     return jsonify(out)
 
@@ -2039,14 +2086,14 @@ def api_beat(pid, bid):
         old_block = copy.deepcopy(b.get("blocking") or {})
         for k, v in body.items():
             if k in BEAT_FIELDS:
-                if k in ("dialogue", "action", "camera", "sound", "link", "wardrobe", "prompt_override") \
+                if k in ("dialogue", "action", "camera", "sound", "wardrobe", "prompt_override") \
                         and b.get(k) != v:
                     changed = True
+                if k == "selected_image" and v != b.get("selected_image") and "still_ok" not in body:
+                    b["still_ok"] = False
                 b[k] = v
                 if k == "refs":
                     b["refs_manual"] = True
-                if k == "selected_image" and v != b.get("selected_image") and "still_ok" not in body:
-                    b["still_ok"] = False
                 if k == "seconds":
                     try:
                         b["seconds"] = max(2, min(30, int(float(v)))) if str(v).strip() else ""
@@ -2072,7 +2119,7 @@ def api_beat(pid, bid):
         if changed and "approved" not in body:
             b["approved"] = False  # edited text needs a fresh OK
     update_project(pid, op)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/beats/<bid>/move", methods=["POST"])
@@ -2087,7 +2134,7 @@ def api_beat_move(pid, bid):
         if 0 <= j < len(p["beats"]):
             p["beats"][i], p["beats"][j] = p["beats"][j], p["beats"][i]
     update_project(pid, op)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/beats/<bid>/media", methods=["DELETE"])
@@ -2100,6 +2147,7 @@ def api_beat_media_delete(pid, bid):
             b["images"].remove(fn)
             if b["selected_image"] == fn:
                 b["selected_image"] = b["images"][-1] if b["images"] else None
+                b["still_ok"] = False
             (media_dir(pid, "images") / fn).unlink(missing_ok=True)
         else:
             b["videos"] = [v for v in b["videos"] if v["file"] != fn]
@@ -2107,7 +2155,7 @@ def api_beat_media_delete(pid, bid):
                 b["selected_video"] = b["videos"][-1]["file"] if b["videos"] else None
             (media_dir(pid, "videos") / fn).unlink(missing_ok=True)
     update_project(pid, op)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/beats/<bid>/prompts", methods=["POST"])
@@ -2133,11 +2181,12 @@ def api_upload_image(pid, bid):
         b = find_beat(p, bid)
         b["images"].append(name)
         b["selected_image"] = name
+        b["still_ok"] = False
         b["use_still"] = True
         if b.get("link") == "continue":
             b["link"] = "new_shot"  # a picture you chose replaces the previous clip's last frame
     update_project(pid, add)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/next-still", methods=["POST"])
@@ -2216,13 +2265,16 @@ def api_still_prompt(pid, bid):
 
 @app.route("/api/projects/<pid>/link-all", methods=["POST"])
 def api_link_all(pid):
-    mode = "continue" if (request.get_json(silent=True) or {}).get("mode") == "continue" else "new_shot"
+    mode = (request.get_json(silent=True) or {}).get("mode")
+    if mode not in ("continue", "new_shot"):
+        raise ApiError("Choose linked or independent clips.")
 
     def op(p):
         for i, b in enumerate(p["beats"]):
-            b["link"] = mode if i else "new_shot"
+            if i:
+                b["link"] = mode if clip_start(p, i)["can_continue"] else "new_shot"
     update_project(pid, op)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/images-all", methods=["POST"])
@@ -2289,7 +2341,7 @@ def api_ref_add(pid):
         assign_refs(p)
     f.save(folder / fn)
     update_project(pid, add)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 def outfit_letter(value):
@@ -2321,7 +2373,7 @@ def api_ref_edit(pid, rid):
         r.update(info)
         assign_refs(p)
     update_project(pid, op)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/refs/<rid>/body", methods=["POST"])
@@ -2347,7 +2399,7 @@ def api_ref_body_add(pid, rid):
                 (media_dir(pid, "refs") / b["file"]).unlink(missing_ok=True)
         r["bodies"] = bodies + [{"file": fn, "outfit": outfit}]
     update_project(pid, op)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/refs/<rid>/body/<fn>", methods=["DELETE"])
@@ -2358,7 +2410,7 @@ def api_ref_body_del(pid, rid, fn):
             r["bodies"] = [b for b in r.get("bodies") or [] if b["file"] != fn]
             (media_dir(pid, "refs") / Path(fn).name).unlink(missing_ok=True)
     update_project(pid, op)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/refs/<rid>", methods=["DELETE"])
@@ -2373,13 +2425,13 @@ def api_ref_del(pid, rid):
         for b in p["beats"]:
             b["refs"] = [x for x in b["refs"] if x != rid]
     update_project(pid, op)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 @app.route("/api/projects/<pid>/assign-refs", methods=["POST"])
 def api_assign_refs(pid):
     update_project(pid, assign_refs)
-    return jsonify(load_project(pid))
+    return jsonify(project_view(pid))
 
 
 # export

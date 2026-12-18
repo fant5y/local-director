@@ -161,15 +161,15 @@ def member_files(members):
 
 def scene_ages(proj, beat):
     return {r["name"].strip().lower(): r.get("age", "adult")
-            for r in selected_refs(proj, beat) if r.get("kind") != "place"}
+            for r in selected_refs(proj, beat) if r.get("kind") != "place" and not r.get("pic_key")}
 
 
 def age_changed(proj, a, b):
     """True when someone who is in both scenes is a different age (a time jump)."""
     def grown(ages):
         return {n: "adult" if v == "young adult" else v for n, v in ages.items()}
-    x = grown(scene_ages(proj, a) or beat_ages(a))
-    y = grown(scene_ages(proj, b) or beat_ages(b))
+    x = grown({**beat_ages(a), **scene_ages(proj, a)})
+    y = grown({**beat_ages(b), **scene_ages(proj, b)})
     return any(x[n] != y[n] for n in set(x) & set(y))
 
 
@@ -254,13 +254,14 @@ def compose_prompt(proj, beat, members, continued, frame_picture):
                         f"skin tone and hair from <Picture {pic}> are retained exactly"
                         + (f", and the complete outfit from <Picture {body}> (every garment, accessory, colour and shade, "
                            f"including any dupatta, scarf or jacket) is worn exactly as shown." if body else "."))
-    if continued and frame_picture:
-        defs.append(f"<Picture {frame_picture}> is the first frame of [Shot 1], the final frame of the previous clip.")
+    if frame_picture:
+        source = "the final frame of the previous clip" if continued else "the selected still image"
+        defs.append(f"<Picture {frame_picture}> is the first frame of [Shot 1], {source}.")
         keep.append(f"<Picture {frame_picture}> ([Shot 1] first frame): fully_preserved - composition, positions, "
                     f"clothing, background and lighting carry on without a jump.")
 
     present = " and ".join(f"<Subject {i + 1}>" for i, c in enumerate(members) if c.get("kind") != "place")
-    task = "keyframe completion + reference generation" if continued and frame_picture else "reference generation"
+    task = "keyframe completion + reference generation" if frame_picture else "reference generation"
     head = ["subject_definitions:", *defs, "",
             "summary:",
             f"[{task}] {tagged(beat.get('summary') or beat.get('title') or 'A single scene').rstrip('.')}. "
@@ -297,7 +298,7 @@ def compose_prompt(proj, beat, members, continued, frame_picture):
     action = tagged(beat.get("action") or beat.get("summary") or "").strip()
     if not action:
         raise RuntimeError("This scene has no action description yet. Write the script first.")
-    opening = f"The shot begins from <Picture {frame_picture}>. " if continued and frame_picture else ""
+    opening = f"The shot begins from <Picture {frame_picture}>. " if frame_picture else ""
     stage = staging.short_text(proj, beat) if (beat.get("blocking") or beat.get("shot_size") or beat.get("move")) else ""
     if stage:
         parts = [opening, tagged(stage).rstrip() + " "]
@@ -448,7 +449,7 @@ def build(wf, prompt, ref_images, seconds, first_frame=None, skip_loras=(), pref
     if first_frame:
         load_id = _free_id(wf, 9101)
         wf[load_id] = {"class_type": "LoadImage", "inputs": {"image": first_frame},
-                       "_meta": {"title": "Last frame of previous clip"}}
+                       "_meta": {"title": "MiniMax first frame"}}
         guide_id = _free_id(wf, 9201)
         _rewire(wf, [ref_id, 0], [guide_id, 0])
         wf[guide_id] = {"class_type": GUIDE_NODE,
