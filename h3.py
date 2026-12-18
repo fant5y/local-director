@@ -89,9 +89,9 @@ def group_label(r):
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def expand_ref(r):
+def expand_ref(r, *, still=True):
     """A group photo becomes one person per member, all pointing at the same picture."""
-    if r.get("sheet") and r.get("kind") not in ("place", "group"):
+    if still and r.get("sheet") and r.get("kind") not in ("place", "group"):
         look = (r.get("look") or "").strip()
         return [{**r, "look": f"{look}. {SHEET_HINT}" if look else SHEET_HINT}]
     if r.get("kind") != "group":
@@ -137,7 +137,7 @@ def selected_refs(proj, beat):
     for i in beat.get("refs", []):
         if i not in by_id:
             continue
-        for x in expand_ref(by_id[i]):
+        for x in expand_ref(by_id[i], still=False):
             if by_id[i].get("kind") == "person":
                 body = pick_body(proj, beat, by_id[i])
                 if body:
@@ -221,6 +221,9 @@ def compose_prompt(proj, beat, members, continued, frame_picture):
     defs, keep = [], []
     for i, c in enumerate(members):
         pic = files.index(c["file"]) + 1
+        source = f"in <Picture {pic}>"
+        if c.get("sheet") and c.get("kind") != "place":
+            source = f"shown from multiple angles in <Picture {pic}>. All views depict the same subject"
         look = f", {c['look'].strip().rstrip('.')}" if c.get("look", "").strip() else ""
         if c.get("kind") == "place":
             defs.append(f"<Subject {i + 1}> is the {c['name']} environment in <Picture {pic}>{look}.")
@@ -228,12 +231,12 @@ def compose_prompt(proj, beat, members, continued, frame_picture):
                         f"materials and colours from <Picture {pic}> are retained; the camera angle may differ.")
         elif c.get("kind") in SUBJECTS:
             traits = SUBJECTS[c["kind"]][1]
-            defs.append(f"<Subject {i + 1}> is {c['name']}, the {_who(c)} in <Picture {pic}>{look}.")
+            defs.append(f"<Subject {i + 1}> is {c['name']}, the {_who(c)} {source}{look}.")
             keep.append(f"<Subject {i + 1}> (appears in [Shot 1]): fully_preserved - "
                         f"the {traits} from <Picture {pic}> are retained exactly.")
         else:
             body = files.index(c["body_file"]) + 1 if c.get("body_file") else 0
-            defs.append(f"<Subject {i + 1}> is {c['name']}, the {_who(c)} in <Picture {pic}>{look}."
+            defs.append(f"<Subject {i + 1}> is {c['name']}, the {_who(c)} {source}{look}."
                         + (f" The full outfit of <Subject {i + 1}> is shown in <Picture {body}>." if body else ""))
             keep.append(f"<Subject {i + 1}> (appears in [Shot 1]): fully_preserved - the face, facial structure, "
                         f"skin tone and hair from <Picture {pic}> are retained exactly"
