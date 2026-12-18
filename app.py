@@ -67,19 +67,50 @@ DEFAULT_CONFIG = {
     "minimax": {"skip_loras": [], "show_frame_to_prompt": True, "width": 0, "height": 0},
 }
 
-class PollingLogFilter(logging.Filter):
-    """Hide successful dashboard polls while retaining failed requests."""
+class AccessLogFilter(logging.Filter):
+    """Keep HTTP failures and server diagnostics in normal mode."""
 
     def filter(self, record):
         if record.levelno != logging.INFO:
             return True
-        return not re.search(
-            r'"GET /api/(?:jobs|status) HTTP/[\d.]+" (?:200|304) ',
-            record.getMessage(),
-        )
+        line = re.sub(r"\x1b\[[0-9;]*m", "", record.getMessage())
+        return not re.search(r'"[^"]+ HTTP/[\d.]+" [23]\d\d\s', line)
 
 
-logging.getLogger("werkzeug").addFilter(PollingLogFilter())
+if os.getenv("LD_LOG_ROUTES") != "1":
+    logging.getLogger("werkzeug").addFilter(AccessLogFilter())
+
+
+progress_log = logging.getLogger("local_director.jobs")
+progress_log.setLevel(logging.INFO)
+progress_log.propagate = False
+if not progress_log.handlers:
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(asctime)s | %(message)s", "%H:%M:%S"))
+    progress_log.addHandler(handler)
+
+
+class Job(dict):
+    """Mirror job messages to the console without slowing browser updates."""
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        if key == "message":
+            self.log_progress()
+
+    def log_progress(self):
+        message = self["message"]
+        failed = self["status"] == "error"
+        now = time.monotonic()
+        stage = re.sub(r"ComfyUI rendering\.\.\..*", "ComfyUI rendering", message)
+        stage = re.sub(r"[\d,]+ characters written", "writing", stage)
+        stage = re.sub(r" \(\d+s\)$", "", stage)
+        if not failed and stage == getattr(self, "_stage", None) and now - self._last_log < 30:
+            return
+        self._stage, self._last_log = stage, now
+        progress_log.log(logging.ERROR if failed else logging.INFO, "%s | %s%s",
+                         self["label"], "FAILED: " if failed else "", message)
+
 
 app = Flask(__name__, static_folder=str(BASE / "static"), static_url_path="/static")
 LOCK = threading.RLock()
@@ -364,9 +395,9 @@ LANES = {"llm": queue.Queue(), "comfy": queue.Queue(), "tools": queue.Queue()}
 
 
 def submit(lane, kind, label, fn, pid=None, bid=None):
-    job = {"id": uuid.uuid4().hex[:10], "lane": lane, "kind": kind, "label": label, "pid": pid, "bid": bid,
+    job = Job({"id": uuid.uuid4().hex[:10], "lane": lane, "kind": kind, "label": label, "pid": pid, "bid": bid,
            "status": "queued", "message": "Waiting in queue", "progress": 0.0, "error": None,
-           "cancel": False, "created": time.time()}
+           "cancel": False, "created": time.time()})
     with LOCK:
         JOBS[job["id"]] = job
         JOB_ORDER.append(job["id"])
@@ -377,6 +408,7 @@ def submit(lane, kind, label, fn, pid=None, bid=None):
             else:
                 JOB_ORDER.append(old)
                 break
+    job.log_progress()
     LANES[lane].put((job, fn))
     return job
 
